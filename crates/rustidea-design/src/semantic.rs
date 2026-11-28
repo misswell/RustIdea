@@ -443,22 +443,22 @@ mod tests {
     fn every_semantic_colour_round_trips_through_the_token_table() {
         let tokens = TokenSet::default();
         for (name, value) in tokens.iter() {
-            if name.starts_with("--bg-")
+            if (name.starts_with("--bg-")
                 || name.starts_with("--fg-")
                 || name.starts_with("--border")
                 || name.starts_with("--syn-")
                 || name.starts_with("--vcs-")
                 || name.starts_with("--diff-")
                 || name.starts_with("--gutter-")
-                || name.starts_with("--terminal-ansi-")
+                || name.starts_with("--terminal-ansi-"))
+                && (value.starts_with('#')
+                    || value.starts_with("rgba(")
+                    || value.starts_with("rgb("))
             {
-                if value.starts_with('#') || value.starts_with("rgba(") || value.starts_with("rgb(")
-                {
-                    assert!(
-                        Color::parse(value).is_some(),
-                        "generated colour token {name} = {value:?} did not parse"
-                    );
-                }
+                assert!(
+                    Color::parse(value).is_some(),
+                    "generated colour token {name} = {value:?} did not parse"
+                );
             }
         }
     }

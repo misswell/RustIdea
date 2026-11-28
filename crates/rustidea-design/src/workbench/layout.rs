@@ -695,10 +695,10 @@ impl LayoutState {
             let Some(id) = self.visible.get(slot).map(str::to_owned) else {
                 continue;
             };
-            if let Some(window) = registry.tool_windows.get(&id) {
-                if slot_of(window) != slot {
-                    self.visible.set(slot, None);
-                }
+            if let Some(window) = registry.tool_windows.get(&id)
+                && slot_of(window) != slot
+            {
+                self.visible.set(slot, None);
             }
         }
         self.placements.clear();
@@ -862,7 +862,7 @@ mod tests {
         assert_eq!(layout.sizes.right, 300);
         assert_eq!(layout.sizes.bottom, 280);
         assert_eq!(layout.splits.left, 0.5);
-        assert!(!layout.visible.any_visible() == false);
+        assert!(layout.visible.any_visible());
     }
 
     #[test]
@@ -993,8 +993,10 @@ mod tests {
     #[test]
     fn distraction_free_restores_the_remembered_layout() {
         let registry = openidea_tool_windows();
-        let mut layout = LayoutState::default();
-        layout.scope = "/project".into();
+        let mut layout = LayoutState {
+            scope: "/project".into(),
+            ..LayoutState::default()
+        };
         layout.show(&registry, "run", true);
         layout.enter_distraction_free();
         assert!(!layout.visible.any_visible());
