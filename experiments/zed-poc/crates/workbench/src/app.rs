@@ -13,6 +13,7 @@ use language::{
     Buffer, BufferEvent, Diagnostic, DiagnosticEntry, DiagnosticMessage, DiagnosticSet,
 };
 use lsp::LanguageServerId;
+use rustidea_design::Metrics;
 use text::Point as TextPoint;
 
 use crate::bridge::{DiskStamp, ZedDocument, is_buffer_edited};
@@ -229,6 +230,102 @@ enum SidebarMode {
     Tools,
     Settings,
 }
+
+impl SidebarMode {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Project => "Project",
+            Self::Search => "Search",
+            Self::Todo => "TODO",
+            Self::Dependencies => "Dependencies",
+            Self::Coverage => "Coverage",
+            Self::Bookmarks => "Bookmarks",
+            Self::Git => "Git",
+            Self::GitLog => "Git Log",
+            Self::Services => "Services",
+            Self::GitHub => "GitHub",
+            Self::Heap => "Heap",
+            Self::Profiler => "Profiler",
+            Self::Logcat => "Logcat",
+            Self::Scratch => "Scratch",
+            Self::Recent => "Recent Files",
+            Self::Analysis => "Analysis",
+            Self::Outline => "Structure",
+            Self::Problems => "Problems",
+            Self::Database => "Database",
+            Self::Http => "HTTP Client",
+            Self::Remote => "Remote Host",
+            Self::Notebook => "Notebook",
+            Self::Mcp => "MCP",
+            Self::Agents => "Agents",
+            Self::Plugins => "Plugins",
+            Self::Tools => "Tools",
+            Self::Settings => "Settings",
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Self::Project => "project",
+            Self::Search => "search",
+            Self::Todo => "todo",
+            Self::Dependencies => "dependencies",
+            Self::Coverage => "coverage",
+            Self::Bookmarks => "bookmarks",
+            Self::Git => "git",
+            Self::GitLog => "gitlog",
+            Self::Services => "services",
+            Self::GitHub => "github",
+            Self::Heap => "heap",
+            Self::Profiler => "profiler",
+            Self::Logcat => "logcat",
+            Self::Scratch => "scratch",
+            Self::Recent => "recent",
+            Self::Analysis => "analysis",
+            Self::Outline => "outline",
+            Self::Problems => "problems",
+            Self::Database => "database",
+            Self::Http => "http",
+            Self::Remote => "remote",
+            Self::Notebook => "notebook",
+            Self::Mcp => "mcp",
+            Self::Agents => "agents",
+            Self::Plugins => "plugins",
+            Self::Tools => "tools",
+            Self::Settings => "settings",
+        }
+    }
+}
+
+const SIDEBAR_MODES: &[SidebarMode] = &[
+    SidebarMode::Project,
+    SidebarMode::Search,
+    SidebarMode::Todo,
+    SidebarMode::Dependencies,
+    SidebarMode::Coverage,
+    SidebarMode::Bookmarks,
+    SidebarMode::Git,
+    SidebarMode::GitLog,
+    SidebarMode::Services,
+    SidebarMode::GitHub,
+    SidebarMode::Heap,
+    SidebarMode::Profiler,
+    SidebarMode::Logcat,
+    SidebarMode::Scratch,
+    SidebarMode::Recent,
+    SidebarMode::Analysis,
+    SidebarMode::Outline,
+    SidebarMode::Problems,
+    SidebarMode::Database,
+    SidebarMode::Http,
+    SidebarMode::Remote,
+    SidebarMode::Notebook,
+    SidebarMode::Mcp,
+    SidebarMode::Agents,
+    SidebarMode::Plugins,
+    SidebarMode::Tools,
+    SidebarMode::Settings,
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BottomMode {
@@ -20490,6 +20587,7 @@ impl Workbench {
 impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
+        let metrics = Metrics::default();
         let mut focus_primary = false;
         if let Some(doc) = self.active {
             focus_primary = !self.editors.contains_key(&(doc, false));
@@ -20577,53 +20675,32 @@ impl Render for Workbench {
             SidebarMode::Plugins => self.render_plugins(cx),
             SidebarMode::Tools => self.render_tools(cx),
         };
-        let sidebar_tabs = [
-            ("PRJ", SidebarMode::Project),
-            ("SRC", SidebarMode::Search),
-            ("TODO", SidebarMode::Todo),
-            ("DEP", SidebarMode::Dependencies),
-            ("COV", SidebarMode::Coverage),
-            ("BMK", SidebarMode::Bookmarks),
-            ("GIT", SidebarMode::Git),
-            ("LOG", SidebarMode::GitLog),
-            ("SRV", SidebarMode::Services),
-            ("GH", SidebarMode::GitHub),
-            ("HEAP", SidebarMode::Heap),
-            ("PROF", SidebarMode::Profiler),
-            ("LOGCAT", SidebarMode::Logcat),
-            ("SCR", SidebarMode::Scratch),
-            ("RCNT", SidebarMode::Recent),
-            ("ANLZ", SidebarMode::Analysis),
-            ("OUT", SidebarMode::Outline),
-            ("PRB", SidebarMode::Problems),
-            ("DB", SidebarMode::Database),
-            ("HTTP", SidebarMode::Http),
-            ("SSH", SidebarMode::Remote),
-            ("NB", SidebarMode::Notebook),
-            ("MCP", SidebarMode::Mcp),
-            ("AGT", SidebarMode::Agents),
-            ("PLG", SidebarMode::Plugins),
-            ("TLS", SidebarMode::Tools),
-            ("SET", SidebarMode::Settings),
-        ];
         let mut sidebar_buttons = Vec::new();
-        for (index, (label, mode)) in sidebar_tabs.into_iter().enumerate() {
+        for (index, mode) in SIDEBAR_MODES.iter().copied().enumerate() {
             let active = self.sidebar_mode == mode;
             sidebar_buttons.push(
                 div()
                     .id(("sidebar-tab", index))
-                    .px(px(6.))
-                    .py(px(3.))
-                    .rounded_sm()
-                    .text_size(px(9.5))
+                    .size(px(metrics.stripe_icon_button))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(metrics.radius_toolbar_button))
                     .cursor_pointer()
-                    .text_color(if active { theme.text } else { theme.muted })
-                    .bg(if active { theme.panel_alt } else { theme.panel })
-                    .hover(|style| style.text_color(theme.text))
+                    .bg(if active {
+                        theme.stripe_selected
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .hover(|style| style.bg(theme.stripe_hover))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.select_sidebar(mode, cx);
                     }))
-                    .child(label)
+                    .child(crate::ui::icons::icon(
+                        mode.icon(),
+                        20.,
+                        if active { theme.text } else { theme.muted },
+                    ))
                     .into_any_element(),
             );
         }
@@ -20690,25 +20767,56 @@ impl Render for Workbench {
                     .flex_1()
                     .min_h(px(0.))
                     .flex()
+                    .pr(px(metrics.island_gap))
+                    .pt(px(metrics.island_gap))
                     .child(
                         div()
-                            .w(px(250.))
+                            .id("tool-window-stripe")
+                            .w(px(metrics.stripe_width(false)))
+                            .h_full()
+                            .flex_none()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .pl(px(metrics.stripe_outer_padding))
+                            .pr(px(metrics.island_gap))
+                            .pt(px(metrics.stripe_button_gap() / 2.0))
+                            .pb(px(metrics.island_gap))
+                            .gap(px(metrics.stripe_button_gap()))
+                            .overflow_y_scroll()
+                            .children(sidebar_buttons),
+                    )
+                    .child(
+                        div()
+                            .w(px(metrics.project_panel_width))
                             .h_full()
                             .flex_none()
                             .bg(theme.panel)
-                            .border_r_1()
-                            .border_color(theme.border)
+                            .rounded(px(metrics.island_radius))
+                            .overflow_hidden()
                             .flex()
                             .flex_col()
+                            .mr(px(metrics.island_gap))
                             .child(
                                 div()
-                                    .px_2()
-                                    .py_1()
+                                    .h(px(metrics.header))
+                                    .flex_none()
+                                    .pl(px(metrics.space_2))
+                                    .pr(px(metrics.space_1_5))
                                     .flex()
-                                    .flex_wrap()
                                     .items_center()
-                                    .gap(px(3.))
-                                    .children(sidebar_buttons),
+                                    .gap(px(metrics.space_1))
+                                    .child(crate::ui::icons::icon(
+                                        self.sidebar_mode.icon(),
+                                        16.,
+                                        theme.muted,
+                                    ))
+                                    .child(
+                                        div()
+                                            .text_size(px(metrics.font_ui_size))
+                                            .text_color(theme.text)
+                                            .child(self.sidebar_mode.title()),
+                                    ),
                             )
                             .child(div().flex_1().min_h(px(0.)).child(sidebar_body)),
                     )
@@ -20718,6 +20826,8 @@ impl Render for Workbench {
                             .min_w(px(0.))
                             .flex()
                             .flex_col()
+                            .rounded(px(10.))
+                            .overflow_hidden()
                             .child(tabs)
                             .when_some(active_conflict, |column, message| {
                                 column.child(
@@ -20841,6 +20951,26 @@ impl Render for Workbench {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sidebar_modes_have_unique_titles_and_imported_icons() {
+        let mut titles = BTreeSet::new();
+        let mut icons = BTreeSet::new();
+        for mode in SIDEBAR_MODES {
+            assert!(
+                titles.insert(mode.title()),
+                "duplicate title: {}",
+                mode.title()
+            );
+            assert!(icons.insert(mode.icon()), "duplicate icon: {}", mode.icon());
+            assert!(
+                crate::icons_generated::load(mode.icon()).is_some(),
+                "missing OpenIDEA icon for {}: {}",
+                mode.title(),
+                mode.icon()
+            );
+        }
+    }
 
     #[test]
     fn utf16_prefix_counts_astral_characters() {

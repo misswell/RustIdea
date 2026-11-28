@@ -26,25 +26,22 @@ struct TextProbe {
 
 impl Render for TextProbe {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .size_full()
-            .bg(rgb(0xffffff))
-            .child(
-                div()
-                    .absolute()
-                    .left(px(20.))
-                    .top(px(20.))
-                    .w(px(240.))
-                    .h(px(60.))
-                    .bg(rgb(0xff0000))
-                    .p(px(8.))
-                    .child(
-                        div()
-                            .text_size(px(18.))
-                            .text_color(rgb(0x000000))
-                            .child(self.label),
-                    ),
-            )
+        div().size_full().bg(rgb(0xffffff)).child(
+            div()
+                .absolute()
+                .left(px(20.))
+                .top(px(20.))
+                .w(px(240.))
+                .h(px(60.))
+                .bg(rgb(0xff0000))
+                .p(px(8.))
+                .child(
+                    div()
+                        .text_size(px(18.))
+                        .text_color(rgb(0x000000))
+                        .child(self.label),
+                ),
+        )
     }
 }
 

@@ -15,7 +15,7 @@ mark `VERIFIED`.
 | Window group tabs | `src/workbench/WindowGroupTabs.tsx` | none | NOT_STARTED |
 | Tool-window layout state | `src/workbench/toolwindows/ToolWindows.tsx`, `store.ts`, `layouts.ts` | `crates/rustidea-design/src/workbench/layout.rs` (model + tests only) | IN_PROGRESS |
 | Tool-window registry | `src/workbench/contributions.ts` | `crates/rustidea-design/src/workbench/registry.rs`; renderer still uses `SidebarMode` | IN_PROGRESS |
-| Stripes | `toolwindows/stripes.ts`, `ToolWindows.module.css` | 27 text abbreviations in `app.rs` | NOT_STARTED |
+| Stripes | `toolwindows/stripes.ts`, `ToolWindows.module.css` | 40 px left icon stripe and rounded Project island in `app.rs`; right/bottom stripes missing | IN_PROGRESS |
 | Status bar | `src/workbench/StatusBar.tsx` | 24 px ad-hoc row in `app.rs` | NOT_STARTED |
 | Welcome | `src/workbench/Welcome.tsx` | empty editor hint only | NOT_STARTED |
 | Overlays / menus / dialogs | `src/ui/Menu.tsx`, `Dialog.tsx`, `Popup.tsx` | ad-hoc popups in `app.rs` | NOT_STARTED |
@@ -27,7 +27,7 @@ mark `VERIFIED`.
 | Tokens (dark/light/HC/compact) | `src/styles/tokens.css` | `crates/rustidea-design/src/tokens*.rs`, `semantic.rs` | IMPLEMENTED |
 | Token → GPUI adapter | `src/styles/*` | `workbench/src/theme.rs` | IMPLEMENTED |
 | Editor scheme | `--syn-*`, `--bg-editor*`, `--gutter*` | `crates/rustidea-design/src/editor_theme.rs`; not installed into Zed | IN_PROGRESS |
-| Icons | `src/ui/icons.tsx`, `expui/**`, `openidea/**` | none | NOT_STARTED |
+| Icons | `src/ui/icons.tsx`, `expui/**`, `openidea/**` | 27 tool-window SVGs through a custom asset source; file/status icons missing | IN_PROGRESS |
 | File/folder presentation | `src/ui/filePresentation.ts`, `folderPresentation.ts` | none | NOT_STARTED |
 | Base components | `src/ui/{Button,Input,Tabs,Tree,Menu,…}` | ad-hoc GPUI elements | NOT_STARTED |
 

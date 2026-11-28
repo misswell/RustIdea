@@ -47,8 +47,9 @@ A detached worktree of the pinned commit lives at `/tmp/openidea-cc5d9d95`.
   semantics and code actions providers.
 - `NativeHost` bridge to the `ide-*` backend; project open, trust, directory
   reads, run configurations, Git, terminal, LSP and the feature panels.
-- Workbench UI: flat 250 px left panel, 27 text-abbreviation sidebar buttons,
-  editor tabs, permanent bottom pane, 24 px status row, ad-hoc popups.
+- Workbench UI: measured 40 px left icon stripe, 240 px rounded Project island
+  and 40 px island header; editor tabs, permanent bottom pane, 24 px status row,
+  ad-hoc popups.
 - Design tokens: `theme.rs` adapts `rustidea_design::Semantics`; no independent
   palette.
 - Visual pipeline: real-window text and tree rows now render (see below).
@@ -57,13 +58,14 @@ A detached worktree of the pinned commit lives at `/tmp/openidea-cc5d9d95`.
 
 - No OpenIDEA title bar, main toolbar, navigation bar, window-group tabs or
   traffic-light-aware layout.
-- No Islands frame: no left/right/bottom stripes, no gaps, no 10 px radii, no
-  draggable splitters, no primary/secondary slots, no maximize/undock/restore,
-  no layout persistence.
+- Incomplete Islands frame: the left stripe/project island exist, but there is
+  no right or bottom stripe, no primary/secondary slot layout, no draggable
+  splitters, no maximize/undock/restore and no layout persistence in the renderer.
 - No dynamic tool-window registry in the renderer; `SidebarMode` is a 27-value
   enum and the frame builds every panel before choosing one.
-- No OpenIDEA icon system or file presentation; stripe and tree use text and
-  Unicode marks.
+- Tool-window icons are imported from the pinned OpenIDEA SVGs, but file, folder,
+  Java, Maven, VCS, Run/Debug and status-bar icon presentation is not ported;
+  the tree still uses text and Unicode marks.
 - Tabs, status bar and buttons are custom approximations, not ports of
   `Tabs.tsx`, `StatusBar.tsx`, `Button.tsx`.
 - The editor still initialises Zed's bundled theme; the OpenIDEA editor scheme

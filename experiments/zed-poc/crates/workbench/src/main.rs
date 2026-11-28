@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 mod app;
+mod assets;
 mod bookmarks;
 mod bridge;
 mod build_tools;
@@ -10,6 +11,7 @@ mod completion;
 mod coverage;
 mod documents;
 mod host;
+mod icons_generated;
 mod java;
 mod logcat;
 mod lsp;
@@ -23,6 +25,7 @@ mod terminal_pane;
 mod text_input;
 mod theme;
 mod todo;
+mod ui;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -114,14 +117,14 @@ fn main() {
     );
 
     application()
-        .with_assets(assets::Assets)
+        .with_assets(crate::assets::WorkbenchAssets)
         .run(move |cx: &mut App| {
-            if let Err(error) = assets::Assets.load_fonts(cx) {
+            if let Err(error) = ::assets::Assets.load_fonts(cx) {
                 panic!("load editor fonts: {error:#}");
             }
             let settings_store = SettingsStore::new(cx, &settings::default_settings());
             cx.set_global(settings_store);
-            theme_settings::init(LoadThemes::All(Box::new(assets::Assets)), cx);
+            theme_settings::init(LoadThemes::All(Box::new(::assets::Assets)), cx);
             release_channel::init(semver::Version::new(0, 0, 0), cx);
             editor::init(cx);
             let language_registry = Arc::new(language::LanguageRegistry::new(
