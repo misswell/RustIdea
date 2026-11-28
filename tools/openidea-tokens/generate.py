@@ -263,6 +263,7 @@ def main() -> int:
     for variant in ("dark", "light", "dark-hc", "dark-compact", "light-compact", "dark-hc-compact"):
         table = resolved[variant]
         const = variant.upper().replace("-", "_")
+        lines.append("#[rustfmt::skip]")
         lines.append(f"pub static {const}: &[(&str, &str)] = &[")
         for name, value in sorted(table.items()):
             lines.append(f'    ("{rust_escape(name)}", "{rust_escape(value)}"),')

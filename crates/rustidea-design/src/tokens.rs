@@ -137,8 +137,12 @@ impl TokenSet {
     }
 
     pub fn require_px(&self, name: &str) -> f32 {
-        self.px(name)
-            .unwrap_or_else(|| panic!("OpenIDEA token {name} = {:?} is not a px length", self.require(name)))
+        self.px(name).unwrap_or_else(|| {
+            panic!(
+                "OpenIDEA token {name} = {:?} is not a px length",
+                self.require(name)
+            )
+        })
     }
 }
 
@@ -210,9 +214,18 @@ mod tests {
         let light = TokenSet::new(Mode::Light, Contrast::Normal, Density::Regular);
         let dark = TokenSet::new(Mode::Dark, Contrast::Normal, Density::Regular);
         let high = TokenSet::new(Mode::Dark, Contrast::High, Density::Regular);
-        assert_eq!(light.require_color("--bg-frame"), Color::rgb(0xe9, 0xea, 0xee));
-        assert_eq!(dark.require_color("--bg-frame"), Color::rgb(0x26, 0x28, 0x2c));
-        assert_eq!(high.require_color("--bg-frame"), Color::rgb(0x1a, 0x1b, 0x1e));
+        assert_eq!(
+            light.require_color("--bg-frame"),
+            Color::rgb(0xe9, 0xea, 0xee)
+        );
+        assert_eq!(
+            dark.require_color("--bg-frame"),
+            Color::rgb(0x26, 0x28, 0x2c)
+        );
+        assert_eq!(
+            high.require_color("--bg-frame"),
+            Color::rgb(0x1a, 0x1b, 0x1e)
+        );
     }
 
     #[test]

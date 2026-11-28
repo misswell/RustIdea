@@ -452,7 +452,8 @@ mod tests {
                 || name.starts_with("--gutter-")
                 || name.starts_with("--terminal-ansi-")
             {
-                if value.starts_with('#') || value.starts_with("rgba(") || value.starts_with("rgb(") {
+                if value.starts_with('#') || value.starts_with("rgba(") || value.starts_with("rgb(")
+                {
                     assert!(
                         Color::parse(value).is_some(),
                         "generated colour token {name} = {value:?} did not parse"

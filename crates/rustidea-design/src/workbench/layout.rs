@@ -371,7 +371,11 @@ impl Default for LayoutState {
 }
 
 impl LayoutState {
-    pub fn load_with(registry: &Contributions, scope: impl Into<String>, snapshot: Option<LayoutSnapshot>) -> Self {
+    pub fn load_with(
+        registry: &Contributions,
+        scope: impl Into<String>,
+        snapshot: Option<LayoutSnapshot>,
+    ) -> Self {
         let scope = scope.into();
         let Some(snapshot) = snapshot else {
             return Self {
@@ -449,7 +453,10 @@ impl LayoutState {
         }
     }
 
-    pub fn placed<'a>(&'a self, contribution: &'a ToolWindowContribution) -> ToolWindowContribution {
+    pub fn placed<'a>(
+        &'a self,
+        contribution: &'a ToolWindowContribution,
+    ) -> ToolWindowContribution {
         let Some(placement) = self.placements.get(&contribution.id) else {
             return contribution.clone();
         };
@@ -575,7 +582,12 @@ impl LayoutState {
             .last_active
             .clone()
             .filter(|id| registry.tool_windows.contains(id))
-            .or_else(|| registry.tool_windows.contains("project").then(|| "project".to_owned()));
+            .or_else(|| {
+                registry
+                    .tool_windows
+                    .contains("project")
+                    .then(|| "project".to_owned())
+            });
         if let Some(id) = id {
             self.focus(registry, &id);
         }
@@ -607,7 +619,13 @@ impl LayoutState {
         }
     }
 
-    pub fn move_to(&mut self, registry: &Contributions, id: &str, target: ToolWindowSlot, before: Option<&str>) {
+    pub fn move_to(
+        &mut self,
+        registry: &Contributions,
+        id: &str,
+        target: ToolWindowSlot,
+        before: Option<&str>,
+    ) {
         if !registry.tool_windows.contains(id) {
             return;
         }
@@ -701,10 +719,7 @@ impl LayoutState {
     }
 
     pub fn view_mode(&self, id: &str) -> ToolWindowViewMode {
-        self.view_modes
-            .get(id)
-            .copied()
-            .unwrap_or_default()
+        self.view_modes.get(id).copied().unwrap_or_default()
     }
 
     pub fn set_view_mode(&mut self, id: &str, mode: ToolWindowViewMode) {
@@ -745,7 +760,10 @@ impl LayoutState {
     }
 
     pub fn collapse_sides_for_narrow_window(&mut self, side_slots: &[ToolWindowSlot]) {
-        if self.scope.is_empty() || self.narrow_stash.is_some() || self.distraction_free_stash.is_some() {
+        if self.scope.is_empty()
+            || self.narrow_stash.is_some()
+            || self.distraction_free_stash.is_some()
+        {
             return;
         }
         let mut stashed = BTreeMap::new();
@@ -807,11 +825,7 @@ impl LayoutState {
                 changed = true;
             }
         }
-        if self
-            .effective_maximized(registry)
-            .is_none()
-            && self.maximized.is_some()
-        {
+        if self.effective_maximized(registry).is_none() && self.maximized.is_some() {
             self.maximized = None;
             changed = true;
         }
@@ -913,10 +927,21 @@ mod tests {
         layout.move_to(&registry, "todo", ToolWindowSlot::LeftSplit, None);
         assert_eq!(layout.visible.bottom, None);
         assert_eq!(layout.visible.left_split.as_deref(), Some("todo"));
-        assert_eq!(layout.slot_of(&registry, "todo"), Some(ToolWindowSlot::LeftSplit));
+        assert_eq!(
+            layout.slot_of(&registry, "todo"),
+            Some(ToolWindowSlot::LeftSplit)
+        );
 
-        layout.move_to(&registry, "project", ToolWindowSlot::LeftSplit, Some("todo"));
-        assert_eq!(layout.slot_of(&registry, "project"), Some(ToolWindowSlot::LeftSplit));
+        layout.move_to(
+            &registry,
+            "project",
+            ToolWindowSlot::LeftSplit,
+            Some("todo"),
+        );
+        assert_eq!(
+            layout.slot_of(&registry, "project"),
+            Some(ToolWindowSlot::LeftSplit)
+        );
     }
 
     #[test]

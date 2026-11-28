@@ -3,6 +3,7 @@
 // Do not edit by hand; run the generator and commit the result.
 pub const SOURCE_SHA256: &str = "e7ccb606212b5096d278e8f122c76d63d96fda9049f3fb07a1798c07ada1bff6";
 
+#[rustfmt::skip]
 pub static DARK: &[(&str, &str)] = &[
     ("--accent", "#3871e1"),
     ("--accent-hover", "#4f81e2"),
@@ -434,6 +435,7 @@ pub static DARK: &[(&str, &str)] = &[
     ("--z-tooltip", "1200"),
 ];
 
+#[rustfmt::skip]
 pub static LIGHT: &[(&str, &str)] = &[
     ("--accent", "#3871e1"),
     ("--accent-hover", "#3061c2"),
@@ -865,6 +867,7 @@ pub static LIGHT: &[(&str, &str)] = &[
     ("--z-tooltip", "1200"),
 ];
 
+#[rustfmt::skip]
 pub static DARK_HC: &[(&str, &str)] = &[
     ("--accent", "#8fb3ff"),
     ("--accent-hover", "#9fbeff"),
@@ -1296,6 +1299,7 @@ pub static DARK_HC: &[(&str, &str)] = &[
     ("--z-tooltip", "1200"),
 ];
 
+#[rustfmt::skip]
 pub static DARK_COMPACT: &[(&str, &str)] = &[
     ("--accent", "#3871e1"),
     ("--accent-hover", "#4f81e2"),
@@ -1727,6 +1731,7 @@ pub static DARK_COMPACT: &[(&str, &str)] = &[
     ("--z-tooltip", "1200"),
 ];
 
+#[rustfmt::skip]
 pub static LIGHT_COMPACT: &[(&str, &str)] = &[
     ("--accent", "#3871e1"),
     ("--accent-hover", "#3061c2"),
@@ -2158,6 +2163,7 @@ pub static LIGHT_COMPACT: &[(&str, &str)] = &[
     ("--z-tooltip", "1200"),
 ];
 
+#[rustfmt::skip]
 pub static DARK_HC_COMPACT: &[(&str, &str)] = &[
     ("--accent", "#8fb3ff"),
     ("--accent-hover", "#9fbeff"),

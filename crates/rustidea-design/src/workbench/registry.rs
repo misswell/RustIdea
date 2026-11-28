@@ -227,7 +227,8 @@ impl Contributions {
     }
 
     pub fn register_title_item(&mut self, contribution: TitleItemContribution) {
-        self.title_items.insert(contribution.id.clone(), contribution);
+        self.title_items
+            .insert(contribution.id.clone(), contribution);
     }
 
     pub fn register_status_item(&mut self, contribution: StatusItemContribution) {
@@ -256,44 +257,126 @@ pub fn openidea_tool_windows() -> Contributions {
     let mut contributions = Contributions::default();
     let left = [
         ("project", "Project", "toolwindow-project", 0, false, false),
-        ("structure", "Structure", "toolwindow-structure", 10, false, false),
-        ("bookmarks", "Bookmarks", "toolwindow-bookmarks", 20, false, false),
+        (
+            "structure",
+            "Structure",
+            "toolwindow-structure",
+            10,
+            false,
+            false,
+        ),
+        (
+            "bookmarks",
+            "Bookmarks",
+            "toolwindow-bookmarks",
+            20,
+            false,
+            false,
+        ),
         ("commit", "Commit", "toolwindow-commit", 30, false, false),
     ];
-    let left_on_use = [
-        ("compare", "Compare", "diff", 40, false, false),
-    ];
+    let left_on_use = [("compare", "Compare", "diff", 40, false, false)];
     let right = [
         ("maven", "Maven", "toolwindow-maven", 0, false, false),
-        ("database", "Database", "toolwindow-database", 10, false, false),
+        (
+            "database",
+            "Database",
+            "toolwindow-database",
+            10,
+            false,
+            false,
+        ),
         ("agents", "Agents", "toolwindow-agents", 20, false, false),
-        ("coverage", "Coverage", "toolwindow-coverage", 30, false, false),
-        ("hierarchy", "Hierarchy", "toolwindow-hierarchy", 40, false, false),
+        (
+            "coverage",
+            "Coverage",
+            "toolwindow-coverage",
+            30,
+            false,
+            false,
+        ),
+        (
+            "hierarchy",
+            "Hierarchy",
+            "toolwindow-hierarchy",
+            40,
+            false,
+            false,
+        ),
     ];
     let bottom = [
         ("run", "Run", "toolwindow-run", 0, false, false),
         ("debug", "Debug", "toolwindow-debug", 10, false, false),
-        ("problems", "Problems", "toolwindow-problems", 20, false, false),
+        (
+            "problems",
+            "Problems",
+            "toolwindow-problems",
+            20,
+            false,
+            false,
+        ),
         ("git", "Version Control", "toolwindow-git", 30, false, false),
-        ("terminal", "Terminal", "toolwindow-terminal", 40, false, true),
+        (
+            "terminal",
+            "Terminal",
+            "toolwindow-terminal",
+            40,
+            false,
+            true,
+        ),
         ("todo", "TODO", "toolwindow-todo", 50, false, false),
-        ("services", "Services", "toolwindow-services", 60, false, false),
+        (
+            "services",
+            "Services",
+            "toolwindow-services",
+            60,
+            false,
+            false,
+        ),
     ];
     let bottom_on_use = [
         ("find", "Find", "toolwindow-find", 70, false, false),
         ("build", "Build", "toolwindow-build", 80, false, false),
-        ("inspection", "Inspection Results", "toolwindow-inspection", 90, false, false),
-        ("duplicates", "Duplicates", "toolwindow-duplicates", 100, false, false),
-        ("usages", "Find Usages", "toolwindow-usages", 110, false, false),
-        ("profiler", "Profiler", "toolwindow-profiler", 120, false, false),
+        (
+            "inspection",
+            "Inspection Results",
+            "toolwindow-inspection",
+            90,
+            false,
+            false,
+        ),
+        (
+            "duplicates",
+            "Duplicates",
+            "toolwindow-duplicates",
+            100,
+            false,
+            false,
+        ),
+        (
+            "usages",
+            "Find Usages",
+            "toolwindow-usages",
+            110,
+            false,
+            false,
+        ),
+        (
+            "profiler",
+            "Profiler",
+            "toolwindow-profiler",
+            120,
+            false,
+            false,
+        ),
         ("logcat", "Logcat", "toolwindow-logcat", 130, false, false),
     ];
     for (id, title, icon, order, secondary, session) in left
         .into_iter()
         .chain(left_on_use.map(|v| (v.0, v.1, v.2, v.3, v.4, v.5)))
     {
-        let mut window = ToolWindowContribution::new(id, title, icon, ToolWindowAnchor::Left)
-            .order(order);
+        let mut window =
+            ToolWindowContribution::new(id, title, icon, ToolWindowAnchor::Left).order(order);
         window.secondary = secondary;
         window.session_content = session;
         if left_on_use.iter().any(|v| v.0 == id) {
@@ -302,8 +385,8 @@ pub fn openidea_tool_windows() -> Contributions {
         contributions.register_tool_window(window);
     }
     for (id, title, icon, order, secondary, session) in right {
-        let mut window = ToolWindowContribution::new(id, title, icon, ToolWindowAnchor::Right)
-            .order(order);
+        let mut window =
+            ToolWindowContribution::new(id, title, icon, ToolWindowAnchor::Right).order(order);
         window.secondary = secondary;
         window.session_content = session;
         contributions.register_tool_window(window);
@@ -312,8 +395,8 @@ pub fn openidea_tool_windows() -> Contributions {
         .into_iter()
         .chain(bottom_on_use.map(|v| (v.0, v.1, v.2, v.3, v.4, v.5)))
     {
-        let mut window = ToolWindowContribution::new(id, title, icon, ToolWindowAnchor::Bottom)
-            .order(order);
+        let mut window =
+            ToolWindowContribution::new(id, title, icon, ToolWindowAnchor::Bottom).order(order);
         window.secondary = secondary;
         window.session_content = session;
         if bottom_on_use.iter().any(|v| v.0 == id) {
