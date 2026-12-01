@@ -4,6 +4,7 @@
 use super::ActionContribution;
 
 /// Every action registered by OpenIDEA's features at the pinned commit.
+#[allow(clippy::vec_init_then_push)]
 pub fn openidea_actions() -> Vec<ActionContribution> {
     let mut actions = Vec::with_capacity(1276);
     actions.push(
