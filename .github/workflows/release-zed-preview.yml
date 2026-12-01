@@ -117,6 +117,8 @@ jobs:
           BUILD_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
+          exec > >(tee -a /tmp/rustidea-ci-sign.log) 2>&1
+          set -x
           : "${APPLE_API_KEY_P8_BASE64:?Missing APPLE_API_KEY_P8_BASE64 secret}"
           : "${APPLE_API_KEY_ID:?Missing APPLE_API_KEY_ID secret}"
           : "${APPLE_API_ISSUER_ID:?Missing APPLE_API_ISSUER_ID secret}"
