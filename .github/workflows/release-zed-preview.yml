@@ -71,9 +71,13 @@ jobs:
           DEVELOPER_ID_P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
         run: |
           set -euo pipefail
+          exec > >(tee -a /tmp/rustidea-ci-import.log) 2>&1
+          set -x
           : "${DEVELOPER_ID_P12_BASE64:?Missing APPLE_DEVELOPER_ID_P12_BASE64 secret}"
           : "${DEVELOPER_ID_P12_PASSWORD:?Missing APPLE_DEVELOPER_ID_P12_PASSWORD secret}"
 
+          echo "ORIGINAL_DEFAULT_KEYCHAIN=$(security default-keychain -d user | tr -d '\"')" >> "${GITHUB_ENV}"
+          security list-keychains -d user > /tmp/rustidea-original-search-list
           KEYCHAIN_PATH="${RUNNER_TEMP}/rustidea-signing.keychain-db"
           KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
           P12_PATH="${RUNNER_TEMP}/developer-id.p12"
@@ -145,6 +149,10 @@ jobs:
         run: |
           if [ -n "${SIGNING_KEYCHAIN:-}" ] && [ -e "${SIGNING_KEYCHAIN}" ]; then
             security delete-keychain "${SIGNING_KEYCHAIN}"
+          fi
+          if [ -n "${ORIGINAL_DEFAULT_KEYCHAIN:-}" ]; then
+            security default-keychain -d user -s "${ORIGINAL_DEFAULT_KEYCHAIN}" || true
+            security list-keychains -d user -s "${ORIGINAL_DEFAULT_KEYCHAIN}" || true
           fi
 
   publish:
