@@ -16,7 +16,18 @@ entitlements="$repo_root/scripts/zed-preview.entitlements"
 
 cd "$repo_root"
 
-xcrun notarytool history --keychain-profile "$notary_profile" >/dev/null
+notary_args=()
+if [[ -n "${APPLE_API_KEY_PATH:-}" && -n "${APPLE_API_KEY_ID:-}" && -n "${APPLE_API_ISSUER_ID:-}" ]]; then
+  notary_args=(--key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER_ID")
+  xcrun notarytool history "${notary_args[@]}" >/dev/null
+elif [[ -n "${APPLE_ID:-}" && -n "${APPLE_TEAM_ID:-}" && -n "${APPLE_APP_SPECIFIC_PASSWORD:-}" ]]; then
+  xcrun notarytool history \
+    --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+    --password "$APPLE_APP_SPECIFIC_PASSWORD" >/dev/null
+else
+  notary_args=(--keychain-profile "$notary_profile")
+  xcrun notarytool history "${notary_args[@]}" >/dev/null
+fi
 
 APP_VERSION="$app_version" BUILD_NUMBER="$build_number" "$repo_root/scripts/package-zed-preview-macos.sh"
 
@@ -48,7 +59,7 @@ fi
 
 ditto -c -k --keepParent "$app_bundle" "$upload_archive"
 xcrun notarytool submit "$upload_archive" \
-  --keychain-profile "$notary_profile" \
+  "${notary_args[@]}" \
   --no-s3-acceleration --wait --timeout 1h --output-format json \
   > "$dist_dir/notary-result-zed-preview.json"
 jq -e '.status == "Accepted"' "$dist_dir/notary-result-zed-preview.json" >/dev/null
@@ -60,4 +71,4 @@ spctl --assess --type execute --verbose=4 "$app_bundle"
 
 rm -f "$archive" "$checksum_file"
 ditto -c -k --keepParent "$app_bundle" "$archive"
-shasum -a 256 "$archive" | tee "$checksum_file"
+(cd "$dist_dir" && shasum -a 256 "$(basename "$archive")") | tee "$checksum_file"

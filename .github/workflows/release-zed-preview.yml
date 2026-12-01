@@ -1,0 +1,189 @@
+name: Release RustIdea Preview
+
+# Builds, Developer-ID signs, notarizes, staples and publishes the macOS arm64
+# Preview entirely on a hosted macOS runner. Local uploads are not a release.
+on:
+  push:
+    tags:
+      - "v*zed-preview*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing version tag to build, for example v0.4.0-zed-preview.3"
+        required: true
+        type: string
+      publish:
+        description: "Publish the validated GitHub Release when the build passes"
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+env:
+  RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+
+jobs:
+  build-sign-notarize:
+    name: Build, sign and notarize macOS arm64
+    runs-on: macos-14
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          fetch-depth: 0
+
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /Applications/Xcode_15*.app /Applications/Xcode_16*.app \
+            ~/Library/Developer/CoreSimulator/Caches 2>/dev/null || true
+          df -h /
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-cargo-${{ hashFiles('experiments/zed-poc/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-
+
+      - name: Resolve the artifact version
+        run: echo "APP_VERSION=${RELEASE_TAG#v}" >> "${GITHUB_ENV}"
+
+      - name: Fetch the pinned Zed checkout
+        run: scripts/fetch-zed.sh
+
+      - name: Build the native workbench
+        run: |
+          set -euo pipefail
+          PROFILE=release scripts/build-native.sh
+
+      - name: Import Developer ID certificate
+        env:
+          DEVELOPER_ID_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 }}
+          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${DEVELOPER_ID_P12_BASE64:?Missing APPLE_DEVELOPER_ID_P12_BASE64 secret}"
+          : "${DEVELOPER_ID_P12_PASSWORD:?Missing APPLE_DEVELOPER_ID_P12_PASSWORD secret}"
+
+          KEYCHAIN_PATH="${RUNNER_TEMP}/rustidea-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
+          P12_PATH="${RUNNER_TEMP}/developer-id.p12"
+
+          printf '%s' "${DEVELOPER_ID_P12_BASE64}" | base64 --decode > "${P12_PATH}"
+          security create-keychain -p "${KEYCHAIN_PASSWORD}" "${KEYCHAIN_PATH}"
+          security set-keychain-settings -lut 21600 "${KEYCHAIN_PATH}"
+          security unlock-keychain -p "${KEYCHAIN_PASSWORD}" "${KEYCHAIN_PATH}"
+          security list-keychains -d user -s "${KEYCHAIN_PATH}"
+          security default-keychain -d user -s "${KEYCHAIN_PATH}"
+          security import "${P12_PATH}" \
+            -k "${KEYCHAIN_PATH}" \
+            -P "${DEVELOPER_ID_P12_PASSWORD}" \
+            -T /usr/bin/codesign
+          security set-key-partition-list \
+            -S apple-tool:,apple:,codesign: \
+            -s -k "${KEYCHAIN_PASSWORD}" "${KEYCHAIN_PATH}"
+          security find-identity -v -p codesigning "${KEYCHAIN_PATH}"
+
+          cp /usr/bin/true "${RUNNER_TEMP}/developer-id-signing-test"
+          codesign --force --options runtime --timestamp \
+            --sign "${APPLE_SIGNING_IDENTITY:-Developer ID Application: Guofeng Liu (U8U443D7ZL)}" \
+            "${RUNNER_TEMP}/developer-id-signing-test"
+          codesign --verify --strict "${RUNNER_TEMP}/developer-id-signing-test"
+
+          echo "SIGNING_KEYCHAIN=${KEYCHAIN_PATH}" >> "${GITHUB_ENV}"
+
+      - name: Sign, notarize, staple and package
+        env:
+          APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          : "${APPLE_API_KEY_P8_BASE64:?Missing APPLE_API_KEY_P8_BASE64 secret}"
+          : "${APPLE_API_KEY_ID:?Missing APPLE_API_KEY_ID secret}"
+          : "${APPLE_API_ISSUER_ID:?Missing APPLE_API_ISSUER_ID secret}"
+          KEY_PATH="${RUNNER_TEMP}/AuthKey.p8"
+          printf '%s' "${APPLE_API_KEY_P8_BASE64}" | base64 --decode > "${KEY_PATH}"
+          chmod 600 "${KEY_PATH}"
+          APPLE_API_KEY_PATH="${KEY_PATH}" \
+            DEVELOPER_ID_APPLICATION="${APPLE_SIGNING_IDENTITY:-Developer ID Application: Guofeng Liu (U8U443D7ZL)}" \
+            scripts/release-zed-preview-macos.sh
+
+      - name: Verify the stapled artifact
+        run: |
+          set -euo pipefail
+          ditto -x -k dist/RustIdea-Zed-Preview-*.zip "${RUNNER_TEMP}/stapled"
+          APP="$(find "${RUNNER_TEMP}/stapled" -maxdepth 2 -name '*.app' -print -quit)"
+          xcrun stapler validate "${APP}"
+          spctl --assess --type execute --verbose=4 "${APP}"
+          codesign --verify --deep --strict --verbose=2 "${APP}"
+
+      - name: Upload validated assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustidea-preview-${{ env.RELEASE_TAG }}
+          path: |
+            dist/RustIdea-Zed-Preview-*.zip
+            dist/RustIdea-Zed-Preview-*.zip.sha256
+            dist/notary-result-zed-preview.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Remove temporary signing keychain
+        if: always()
+        run: |
+          if [ -n "${SIGNING_KEYCHAIN:-}" ] && [ -e "${SIGNING_KEYCHAIN}" ]; then
+            security delete-keychain "${SIGNING_KEYCHAIN}"
+          fi
+
+  publish:
+    name: Publish GitHub Release
+    needs: build-sign-notarize
+    if: github.event_name == 'push' || inputs.publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rustidea-preview-${{ env.RELEASE_TAG }}
+          path: assets
+
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd assets
+          sha256sum -c RustIdea-Zed-Preview-*.zip.sha256 2>/dev/null || shasum -a 256 -c RustIdea-Zed-Preview-*.zip.sha256
+          cat > notes.md <<NOTES
+          RustIdea native Preview $RELEASE_TAG (macOS arm64).
+
+          Build: GitHub Actions macOS runner, Developer ID signed, Apple-notarized and stapled.
+
+          Install:
+          1. Download the single zip (`RustIdea-Zed-Preview-*.zip`).
+          2. Verify: `shasum -a 256 -c *.sha256`
+          3. Unzip, drag `RustIdea Zed Preview.app` to Applications, then open it.
+          4. Launch with a project: \`open -a "RustIdea Zed Preview" --args /path/to/project\`
+
+          Source commit: $GITHUB_SHA
+          NOTES
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+              RustIdea-Zed-Preview-*.zip RustIdea-Zed-Preview-*.zip.sha256
+          else
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+              --draft --title "RustIdea Preview $RELEASE_TAG" --notes-file notes.md \
+              RustIdea-Zed-Preview-*.zip RustIdea-Zed-Preview-*.zip.sha256
+          fi
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --draft=false --prerelease=true
