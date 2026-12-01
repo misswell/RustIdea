@@ -1,7 +1,0 @@
-name: Runner probe
-on: workflow_dispatch
-jobs:
-  probe:
-    runs-on: [self-hosted, macOS, rustidea-visual]
-    steps:
-      - run: uname -m && sw_vers && df -h /

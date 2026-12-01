@@ -22,7 +22,7 @@ fi
 
 echo "Building RustIdea native ($profile) in $workspace"
 (cd "$workspace" && cargo "${cargo_args[@]}")
-binary="$workspace/target/$profile/rustidea-zed-workbench"
+binary="${CARGO_TARGET_DIR:-$workspace/target}/$profile/rustidea-zed-workbench"
 if [[ ! -x "$binary" ]]; then
   echo "Build finished without $binary" >&2
   exit 1
