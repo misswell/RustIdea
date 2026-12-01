@@ -76,8 +76,11 @@ jobs:
           : "${DEVELOPER_ID_P12_BASE64:?Missing APPLE_DEVELOPER_ID_P12_BASE64 secret}"
           : "${DEVELOPER_ID_P12_PASSWORD:?Missing APPLE_DEVELOPER_ID_P12_PASSWORD secret}"
 
-          echo "ORIGINAL_DEFAULT_KEYCHAIN=$(security default-keychain -d user | tr -d '\"')" >> "${GITHUB_ENV}"
-          security list-keychains -d user > /tmp/rustidea-original-search-list
+          ORIGINAL_DEFAULT="$(security default-keychain -d user | tr -d '\"' | xargs)"
+          case "${ORIGINAL_DEFAULT}" in
+            *rustidea-signing*) ORIGINAL_DEFAULT="${HOME}/Library/Keychains/login.keychain-db" ;;
+          esac
+          echo "ORIGINAL_DEFAULT_KEYCHAIN=${ORIGINAL_DEFAULT}" >> "${GITHUB_ENV}"
           KEYCHAIN_PATH="${RUNNER_TEMP}/rustidea-signing.keychain-db"
           KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
           P12_PATH="${RUNNER_TEMP}/developer-id.p12"
@@ -86,7 +89,7 @@ jobs:
           security create-keychain -p "${KEYCHAIN_PASSWORD}" "${KEYCHAIN_PATH}"
           security set-keychain-settings -lut 21600 "${KEYCHAIN_PATH}"
           security unlock-keychain -p "${KEYCHAIN_PASSWORD}" "${KEYCHAIN_PATH}"
-          security list-keychains -d user -s "${KEYCHAIN_PATH}" "${ORIGINAL_DEFAULT_KEYCHAIN}"
+          security list-keychains -d user -s "${KEYCHAIN_PATH}" "${ORIGINAL_DEFAULT}" /System/Library/Keychains/SystemRootCertificates.keychain
           security default-keychain -d user -s "${KEYCHAIN_PATH}"
           security import "${P12_PATH}" \
             -k "${KEYCHAIN_PATH}" \
