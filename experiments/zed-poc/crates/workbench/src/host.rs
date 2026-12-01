@@ -17,6 +17,63 @@ use tokio::sync::mpsc::{Receiver, Sender, channel};
 pub const MAIN_WINDOW: &str = "main";
 const IDENTIFIER: &str = "com.guofeng.rustidea.zed";
 const EVENT_CAPACITY: usize = 2048;
+const MAX_RECENT_PROJECTS: usize = 30;
+
+/// Bring OpenIDEA's real recent-project list into the native client once.
+/// RustIdea is the same product with a replacement renderer, so switching to
+/// it must not look like a fresh installation.
+fn import_openidea_recent_projects(config_dir: &Path) {
+    let marker = config_dir.join(".legacy-openidea-recents-imported");
+    if marker.exists() {
+        return;
+    }
+    let Some(support_dir) = config_dir.parent() else {
+        return;
+    };
+    let Some(legacy) = support_dir
+        .join("ai.l0ng.openidea")
+        .join("recent.json")
+        .is_file()
+        .then(|| support_dir.join("ai.l0ng.openidea").join("recent.json"))
+        .or_else(|| {
+            let dev = support_dir.join("ai.l0ng.openidea.dev.wbb49807aade2a666");
+            dev.join("recent.json")
+                .is_file()
+                .then(|| dev.join("recent.json"))
+        })
+    else {
+        return;
+    };
+    let Ok(legacy_bytes) = std::fs::read(&legacy) else {
+        return;
+    };
+    let Ok(legacy_projects) =
+        serde_json::from_slice::<Vec<ide_workspace::RecentProject>>(&legacy_bytes)
+    else {
+        return;
+    };
+    let target = config_dir.join("recent.json");
+    let mut projects = std::fs::read(&target)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Vec<ide_workspace::RecentProject>>(&bytes).ok())
+        .unwrap_or_default();
+    for project in legacy_projects {
+        if !projects
+            .iter()
+            .any(|existing| existing.path == project.path)
+        {
+            projects.push(project);
+        }
+    }
+    projects.sort_by(|left, right| right.opened_at_ms.total_cmp(&left.opened_at_ms));
+    projects.retain(|project| !project.missing);
+    projects.truncate(MAX_RECENT_PROJECTS);
+    if let Ok(json) = serde_json::to_vec_pretty(&projects)
+        && std::fs::write(&target, json).is_ok()
+    {
+        let _ = std::fs::write(marker, b"1\n");
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct OverflowReport {
@@ -248,6 +305,7 @@ impl NativeHost {
             .map_err(anyhow::Error::msg)
             .context("resolving RustIdea local data directory")?;
         std::fs::create_dir_all(&config_dir)?;
+        import_openidea_recent_projects(&config_dir);
         std::fs::create_dir_all(&data_dir)?;
         std::fs::create_dir_all(&local_data_dir)?;
 
@@ -347,12 +405,24 @@ impl NativeHost {
         root: &Path,
     ) -> IdeResult<ide_host::ops::project::ProjectInfo> {
         let root = root.to_path_buf();
-        self.run(move |host| async move {
-            ide_host::ops::project::open(&host, MAIN_WINDOW, &root)
-                .await
-                .map(|project| ide_host::ops::project::info(&project))
-        })
-        .await
+        let recorded_root = root.clone();
+        let opened = self
+            .run(move |host| async move {
+                ide_host::ops::project::open(&host, MAIN_WINDOW, &root)
+                    .await
+                    .map(|project| ide_host::ops::project::info(&project))
+            })
+            .await;
+        if opened.is_ok()
+            && let Err(error) = ide_workspace::RecentProjects::load(&self.host.config_dir)
+                .touch(recorded_root.as_path(), None)
+        {
+            tracing::warn!(
+                "cannot record recent project {}: {error}",
+                recorded_root.display()
+            );
+        }
+        opened
     }
 
     pub async fn open_light(
@@ -386,6 +456,10 @@ impl NativeHost {
 
     pub fn settings(&self) -> ide_core::settings::Settings {
         ide_host::ops::project::settings(&self.host, MAIN_WINDOW)
+    }
+
+    pub fn recent_projects(&self) -> Vec<ide_workspace::RecentProject> {
+        ide_workspace::RecentProjects::load(&self.host.config_dir).list_live()
     }
 
     pub async fn set_setting(
@@ -1326,6 +1400,15 @@ impl NativeHost {
         doc: DocId,
         pos: ide_core::Pos,
     ) -> IdeResult<Vec<ide_core::Location>> {
+        self.lsp_references_with_declaration(doc, pos, true).await
+    }
+
+    pub async fn lsp_references_with_declaration(
+        &self,
+        doc: DocId,
+        pos: ide_core::Pos,
+        include_declaration: bool,
+    ) -> IdeResult<Vec<ide_core::Location>> {
         self.run(move |host| async move {
             let partial = ide_host::ops::Channel::new(|_| {});
             ide_host::ops::lsp::lsp_references(
@@ -1334,13 +1417,24 @@ impl NativeHost {
                 ide_core::RequestId::next(),
                 doc,
                 pos,
-                true,
+                include_declaration,
                 false,
                 false,
                 partial,
             )
             .await
             .map(|references| references.locations)
+        })
+        .await
+    }
+
+    pub async fn blame(
+        &self,
+        path: PathBuf,
+        text: Option<String>,
+    ) -> IdeResult<Vec<ide_vcs::BlameLine>> {
+        self.run(move |host| async move {
+            ide_host::ops::vcs::vcs_blame(&host, MAIN_WINDOW, path, text, None).await
         })
         .await
     }
@@ -2157,5 +2251,36 @@ mod tests {
                 .iter()
                 .all(|path| !path.starts_with(root.join("target")))
         );
+    }
+
+    #[test]
+    fn legacy_openidea_recent_projects_are_merged_once() {
+        let temp = tempfile::tempdir().unwrap();
+        let support = temp.path();
+        let legacy = support.join("ai.l0ng.openidea");
+        let target = support.join(IDENTIFIER);
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(
+            legacy.join("recent.json"),
+            r#"[
+              {"path":"/work/a","name":"a","openedAtMs":2,"branch":"main","missing":false},
+              {"path":"/work/b","name":"b","openedAtMs":1,"branch":null}
+            ]"#,
+        )
+        .unwrap();
+        std::fs::write(
+            target.join("recent.json"),
+            r#"[{"path":"/work/a","name":"a","openedAtMs":3}]"#,
+        )
+        .unwrap();
+        import_openidea_recent_projects(&target);
+        let projects = ide_workspace::RecentProjects::load(&target).list();
+        assert_eq!(projects.len(), 2);
+        assert_eq!(projects[0].path.0, std::path::PathBuf::from("/work/a"));
+        assert_eq!(projects[1].path.0, std::path::PathBuf::from("/work/b"));
+        assert!(target.join(".legacy-openidea-recents-imported").is_file());
+        import_openidea_recent_projects(&target);
+        assert_eq!(ide_workspace::RecentProjects::load(&target).list().len(), 2);
     }
 }

@@ -1,0 +1,3618 @@
+{
+  "source_commit": "cc5d9d95e4f97a033c97b4a4753047db3b3d1a73",
+  "menus": [
+    {
+      "kind": "submenu",
+      "id": "app",
+      "label": "OpenIDEA",
+      "children": [
+        {
+          "kind": "action",
+          "id": "app.about",
+          "label": "About OpenIDEA",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "app.checkForUpdates",
+          "label": "Check for Updates…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "app.installCli",
+          "label": "Install 'openidea' Command",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "app.uninstallCli",
+          "label": "Uninstall 'openidea' Command",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "file.settings",
+          "label": "Settings…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "app.quit",
+          "label": "Quit OpenIDEA",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        }
+      ]
+    },
+    {
+      "kind": "submenu",
+      "id": "file",
+      "label": "File",
+      "children": [
+        {
+          "kind": "submenu",
+          "id": "new",
+          "label": "New",
+          "children": [
+            {
+              "kind": "action",
+              "id": "file.newProject",
+              "label": "Project…",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "workspace.create",
+              "label": "Workspace…",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "vcs.cloneProject",
+              "label": "Project from Version Control…",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "separator"
+            },
+            {
+              "kind": "action",
+              "id": "file.new",
+              "label": "File…",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "file.newScratchFile",
+              "label": "Scratch File",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "file.newUntitled",
+              "label": "Untitled File",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            }
+          ]
+        },
+        {
+          "kind": "action",
+          "id": "file.openProject",
+          "label": "Open…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "file.openFile",
+          "label": "Open File…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "file.openInNewWindow",
+          "label": "Open in New Window…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "submenu",
+          "id": "openRecent",
+          "label": "Open Recent",
+          "children": [
+            {
+              "kind": "action",
+              "id": "file.openRecentProject",
+              "label": "tg-tenant-fork  —  ~/Code/cscec3b/tg-tenant-fork",
+              "hint": null,
+              "arg": "/Users/guofeng/Code/cscec3b/tg-tenant-fork",
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "file.openRecentProject",
+              "label": "g3-org-fork  —  ~/Code/cscec3b/g3-org-fork",
+              "hint": null,
+              "arg": "/Users/guofeng/Code/cscec3b/g3-org-fork",
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "file.openRecentProject",
+              "label": "tg-sync-fork  —  ~/Code/cscec3b/tg-sync-fork",
+              "hint": null,
+              "arg": "/Users/guofeng/Code/cscec3b/tg-sync-fork",
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "file.openRecentProject",
+              "label": "tg-tenant-second  —  ~/Code/cscec3b/tg-tenant-second",
+              "hint": null,
+              "arg": "/Users/guofeng/Code/cscec3b/tg-tenant-second",
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "file.openRecentProject",
+              "label": "g3-oauth-fork  —  ~/Code/cscec3b/g3-oauth-fork",
+              "hint": null,
+              "arg": "/Users/guofeng/Code/cscec3b/g3-oauth-fork",
+              "checked": null
+            },
+            {
+              "kind": "separator"
+            },
+            {
+              "kind": "action",
+              "id": "welcome.recentProjects",
+              "label": "Manage Projects…",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            }
+          ]
+        },
+        {
+          "kind": "action",
+          "id": "project.attach",
+          "label": "Attach Project…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "workspace.open",
+          "label": "Open Workspace…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "workspace.manage",
+          "label": "Manage Workspace…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "file.closeProject",
+          "label": "Close Project",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "file.renameProject",
+          "label": "Rename Project…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "remote.connect",
+          "label": "Remote Development…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "remote.reopenInContainer",
+          "label": "Reopen in Container",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "remote.disconnect",
+          "label": "Disconnect from Remote Host",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "remote.stopBackend",
+          "label": "Stop Remote Backend",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "remote.reloadEnvironment",
+          "label": "Reload Environment",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "file.save",
+          "label": "Save All",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "file.reloadAllFromDisk",
+          "label": "Reload All from Disk",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "submenu",
+          "id": "fileProperties",
+          "label": "File Properties",
+          "children": [
+            {
+              "kind": "action",
+              "id": "file.toggleReadOnly",
+              "label": "Make File Read-only / Writable",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            }
+          ]
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "file.projectStructure",
+          "label": "Project Structure…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "file.invalidateCaches",
+          "label": "Invalidate Caches…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "submenu",
+          "id": "manageIdeSettings",
+          "label": "Manage IDE Settings",
+          "children": [
+            {
+              "kind": "action",
+              "id": "file.exportSettings",
+              "label": "Export Settings…",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "file.importSettings",
+              "label": "Import Settings…",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "file.importJetBrainsSettings",
+              "label": "Import Settings from JetBrains IDE…",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            }
+          ]
+        },
+        {
+          "kind": "submenu",
+          "id": "newProjectsSetup",
+          "label": "New Projects Setup",
+          "children": [
+            {
+              "kind": "action",
+              "id": "file.newProjectsSettings",
+              "label": "Settings for New Projects…",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            }
+          ]
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "file.togglePowerSave",
+          "label": "Power Save Mode",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        }
+      ]
+    },
+    {
+      "kind": "submenu",
+      "id": "edit",
+      "label": "Edit",
+      "children": [
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "code.pasteFromHistory",
+          "label": "Paste from History…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "code.pasteAsPlainText",
+          "label": "Paste as Plain Text",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "submenu",
+          "id": "find",
+          "label": "Find",
+          "children": [
+            {
+              "kind": "action",
+              "id": "find.inFile",
+              "label": "Find…",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "find.replaceInFile",
+              "label": "Replace…",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "separator"
+            },
+            {
+              "kind": "action",
+              "id": "find.inPath",
+              "label": "Find in Files…",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "find.replaceInPath",
+              "label": "Replace in Files…",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "find.structural",
+              "label": "Search Structurally…",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "find.replaceStructural",
+              "label": "Replace Structurally…",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "separator"
+            },
+            {
+              "kind": "action",
+              "id": "find.usages",
+              "label": "Find Usages",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "find.showUsages",
+              "label": "Show Usages",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            }
+          ]
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "editor.copyPath",
+          "label": "Copy Path",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "editor.copyReference",
+          "label": "Copy Reference",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "code.sortLines",
+          "label": "Sort Lines",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "code.reverseLines",
+          "label": "Reverse Lines",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "editor.toggleColumnSelection",
+          "label": "Column Selection Mode",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "submenu",
+          "id": "macros",
+          "label": "Macros",
+          "children": [
+            {
+              "kind": "action",
+              "id": "macro.startRecording",
+              "label": "Start Macro Recording",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "macro.stopRecording",
+              "label": "Stop Macro Recording",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "macro.playBack",
+              "label": "Play Back Last Macro",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "separator"
+            },
+            {
+              "kind": "action",
+              "id": "macro.playSaved",
+              "label": "Play Saved Macros…",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "macro.edit",
+              "label": "Edit Macros…",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            }
+          ]
+        },
+        {
+          "kind": "submenu",
+          "id": "bookmarks",
+          "label": "Bookmarks",
+          "children": [
+            {
+              "kind": "action",
+              "id": "navigate.toggleBookmark",
+              "label": "Toggle Bookmark",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "navigate.toggleBookmarkWithMnemonic",
+              "label": "Toggle Bookmark with Mnemonic",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "separator"
+            },
+            {
+              "kind": "action",
+              "id": "navigate.showBookmarks",
+              "label": "Show All Bookmarks…",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "navigate.nextBookmark",
+              "label": "Next Bookmark",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "navigate.prevBookmark",
+              "label": "Previous Bookmark",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "submenu",
+      "id": "view",
+      "label": "View",
+      "children": [
+        {
+          "kind": "submenu",
+          "id": "toolWindows",
+          "label": "Tool Windows",
+          "children": [
+            {
+              "kind": "action",
+              "id": "toolwindow.agents",
+              "label": "Agents",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.bookmarks",
+              "label": "Bookmarks",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.build",
+              "label": "Build",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.commit",
+              "label": "Commit",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.coverage",
+              "label": "Coverage",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.database",
+              "label": "Database",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.debug",
+              "label": "Debug",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.documentation",
+              "label": "Documentation",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.duplicates",
+              "label": "Duplicates",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.find",
+              "label": "Find",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.usages",
+              "label": "Find Usages",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.git",
+              "label": "Git",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.graphql",
+              "label": "GraphQL",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.hierarchy",
+              "label": "Hierarchy",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.inspection",
+              "label": "Inspection Results",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.jupyterVariables",
+              "label": "Jupyter Variables",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.logcat",
+              "label": "Logcat",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.maven",
+              "label": "Maven",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.notifications",
+              "label": "Notifications",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.nuget",
+              "label": "NuGet Packages",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.plots",
+              "label": "Plots",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.problems",
+              "label": "Problems",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.profiler",
+              "label": "Profiler",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.project",
+              "label": "Project",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.pullRequests",
+              "label": "Pull Requests",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.pythonConsole",
+              "label": "Python Console",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.pythonPackages",
+              "label": "Python Packages",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.remoteHost",
+              "label": "Remote Host",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.run",
+              "label": "Run",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.services",
+              "label": "Services",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.structure",
+              "label": "Structure",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.terminal",
+              "label": "Terminal",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.todo",
+              "label": "TODO",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "separator"
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.hideAll",
+              "label": "Hide All Tool Windows",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            }
+          ]
+        },
+        {
+          "kind": "submenu",
+          "id": "appearance",
+          "label": "Appearance",
+          "children": [
+            {
+              "kind": "action",
+              "id": "editor.toggleZen",
+              "label": "Enter Distraction Free Mode",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "view.toggleZenMode",
+              "label": "Enter Zen Mode",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "window.toggleFullScreen",
+              "label": "Toggle Full Screen",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "view.toggleCompactMode",
+              "label": "Compact Mode",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "view.togglePresentationAssistant",
+              "label": "Presentation Assistant",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "separator"
+            },
+            {
+              "kind": "action",
+              "id": "view.zoomIn",
+              "label": "Zoom In IDE",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "view.zoomOut",
+              "label": "Zoom Out IDE",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "view.resetZoom",
+              "label": "Reset IDE Zoom",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "separator"
+            },
+            {
+              "kind": "action",
+              "id": "view.toggleTheme",
+              "label": "Toggle Light/Dark Theme",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "toolbar.customize",
+              "label": "Customize Main Toolbar…",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "separator"
+            },
+            {
+              "kind": "action",
+              "id": "view.toggleToolbar",
+              "label": "Toolbar",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "view.toggleToolWindowBars",
+              "label": "Tool Window Bars",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "submenu",
+              "id": "navigationBar",
+              "label": "Navigation Bar",
+              "children": [
+                {
+                  "kind": "action",
+                  "id": "view.navigationBarTop",
+                  "label": "Top",
+                  "hint": null,
+                  "arg": null,
+                  "checked": null
+                },
+                {
+                  "kind": "action",
+                  "id": "view.navigationBarStatusBar",
+                  "label": "Status Bar",
+                  "hint": null,
+                  "arg": null,
+                  "checked": null
+                },
+                {
+                  "kind": "action",
+                  "id": "view.navigationBarHidden",
+                  "label": "Don't Show",
+                  "hint": null,
+                  "arg": null,
+                  "checked": null
+                }
+              ]
+            },
+            {
+              "kind": "action",
+              "id": "view.toggleStatusBar",
+              "label": "Status Bar",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "submenu",
+              "id": "statusBarWidgets",
+              "label": "Status Bar Widgets",
+              "children": [
+                {
+                  "kind": "action",
+                  "id": "view.toggleStatusBarWidget",
+                  "label": "Remote Host",
+                  "hint": null,
+                  "arg": "remote.location",
+                  "checked": true
+                },
+                {
+                  "kind": "action",
+                  "id": "view.toggleStatusBarWidget",
+                  "label": "Navigation Bar",
+                  "hint": null,
+                  "arg": "editor.breadcrumbs",
+                  "checked": true
+                },
+                {
+                  "kind": "action",
+                  "id": "view.toggleStatusBarWidget",
+                  "label": "Agents",
+                  "hint": null,
+                  "arg": "agents.status",
+                  "checked": true
+                },
+                {
+                  "kind": "action",
+                  "id": "view.toggleStatusBarWidget",
+                  "label": "Background Projects",
+                  "hint": null,
+                  "arg": "mcp.background",
+                  "checked": true
+                },
+                {
+                  "kind": "action",
+                  "id": "view.toggleStatusBarWidget",
+                  "label": "Language Services",
+                  "hint": null,
+                  "arg": "code-insight.servers",
+                  "checked": true
+                },
+                {
+                  "kind": "action",
+                  "id": "view.toggleStatusBarWidget",
+                  "label": "Line:Column Number",
+                  "hint": null,
+                  "arg": "editor.caret",
+                  "checked": true
+                },
+                {
+                  "kind": "action",
+                  "id": "view.toggleStatusBarWidget",
+                  "label": "Line Separator",
+                  "hint": null,
+                  "arg": "editor.lineEnding",
+                  "checked": true
+                },
+                {
+                  "kind": "action",
+                  "id": "view.toggleStatusBarWidget",
+                  "label": "File Encoding",
+                  "hint": null,
+                  "arg": "editor.encoding",
+                  "checked": true
+                },
+                {
+                  "kind": "action",
+                  "id": "view.toggleStatusBarWidget",
+                  "label": "Vim",
+                  "hint": null,
+                  "arg": "vim.mode",
+                  "checked": true
+                },
+                {
+                  "kind": "action",
+                  "id": "view.toggleStatusBarWidget",
+                  "label": "Indentation",
+                  "hint": null,
+                  "arg": "editor.indent",
+                  "checked": true
+                },
+                {
+                  "kind": "action",
+                  "id": "view.toggleStatusBarWidget",
+                  "label": "Read-only Attribute",
+                  "hint": null,
+                  "arg": "editor.readOnly",
+                  "checked": true
+                },
+                {
+                  "kind": "action",
+                  "id": "view.toggleStatusBarWidget",
+                  "label": "Git Branch",
+                  "hint": null,
+                  "arg": "vcs.statusBranch",
+                  "checked": false
+                },
+                {
+                  "kind": "action",
+                  "id": "view.toggleStatusBarWidget",
+                  "label": "Memory Indicator",
+                  "hint": null,
+                  "arg": "perf.memory",
+                  "checked": false
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "submenu",
+          "id": "activeEditor",
+          "label": "Active Editor",
+          "children": [
+            {
+              "kind": "action",
+              "id": "editor.toggleSoftWrap",
+              "label": "Soft-Wrap",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "editor.toggleRenderedDocs",
+              "label": "Render Documentation Comments",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            }
+          ]
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "code.quickDefinition",
+          "label": "Quick Definition",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "code.quickTypeDefinition",
+          "label": "Quick Type Definition",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "navigate.recentLocations",
+          "label": "Recent Locations",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "navigate.recentFiles",
+          "label": "Recent Files",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "localHistory.recentChanges",
+          "label": "Recent Changes",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "diff.compareWithClipboard",
+          "label": "Compare with Clipboard",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "view.quickSwitchScheme",
+          "label": "Quick Switch Scheme…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "editor.resetFontSize",
+          "label": "Reset Font Size",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "editor.resetFontSizeAll",
+          "label": "Reset Font Size in All Editors",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "view.notifications",
+          "label": "Notifications",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        }
+      ]
+    },
+    {
+      "kind": "submenu",
+      "id": "navigate",
+      "label": "Navigate",
+      "children": [
+        {
+          "kind": "action",
+          "id": "navigate.searchEverywhere",
+          "label": "Search Everywhere",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "navigate.gotoClass",
+          "label": "Class…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "navigate.gotoFile",
+          "label": "File…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "navigate.gotoSymbol",
+          "label": "Symbol…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "navigate.gotoLine",
+          "label": "Line/Column…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "navigate.back",
+          "label": "Back",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "navigate.forward",
+          "label": "Forward",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "navigate.lastEditLocation",
+          "label": "Last Edit Location",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "navigate.nextEditLocation",
+          "label": "Next Edit Location",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "navigate.declaration",
+          "label": "Declaration or Usages",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "navigate.implementation",
+          "label": "Implementation(s)",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "navigate.typeDeclaration",
+          "label": "Type Declaration",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "navigate.superMethod",
+          "label": "Super Method",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "navigate.gotoTest",
+          "label": "Test",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "navigate.relatedSymbol",
+          "label": "Related Symbol…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "navigate.fileStructure",
+          "label": "File Structure",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "navigate.showFilePath",
+          "label": "File Path",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "navigate.callHierarchy",
+          "label": "Call Hierarchy",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "navigate.typeHierarchy",
+          "label": "Type Hierarchy",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "navigate.customRegion",
+          "label": "Custom Folding…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "navigate.nextMethod",
+          "label": "Next Method",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "navigate.previousMethod",
+          "label": "Previous Method",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "navigate.nextError",
+          "label": "Next Highlighted Error",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "navigate.prevError",
+          "label": "Previous Highlighted Error",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "navigate.selectIn",
+          "label": "Select In…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        }
+      ]
+    },
+    {
+      "kind": "submenu",
+      "id": "code",
+      "label": "Code",
+      "children": [
+        {
+          "kind": "submenu",
+          "id": "completion",
+          "label": "Code Completion",
+          "children": [
+            {
+              "kind": "action",
+              "id": "code.completion",
+              "label": "Basic",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "code.smartTypeCompletion",
+              "label": "Smart Type",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "separator"
+            },
+            {
+              "kind": "action",
+              "id": "code.cyclicExpandWord",
+              "label": "Cyclic Expand Word",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "code.cyclicExpandWordBackward",
+              "label": "Cyclic Expand Word (Backward)",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            }
+          ]
+        },
+        {
+          "kind": "action",
+          "id": "code.parameterInfo",
+          "label": "Parameter Info",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "code.quickDocumentation",
+          "label": "Quick Documentation",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "code.expressionTypeInfo",
+          "label": "Expression Type Info",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "code.showErrorDescription",
+          "label": "Error Description",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "editor.contextInfo",
+          "label": "Context Info",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "code.showIntentions",
+          "label": "Show Context Actions",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "code.generate",
+          "label": "Generate…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "code.overrideMethods",
+          "label": "Override Methods…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "code.implementMethods",
+          "label": "Implement Methods…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "code.insertLiveTemplate",
+          "label": "Insert Live Template…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "code.surroundWith",
+          "label": "Surround With…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "code.surroundWithLiveTemplate",
+          "label": "Surround with Live Template…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "code.unwrap",
+          "label": "Unwrap/Remove…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "code.reformat",
+          "label": "Reformat Code",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "code.autoIndentLines",
+          "label": "Auto-Indent Lines",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "code.optimizeImports",
+          "label": "Optimize Imports",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "code.rearrange",
+          "label": "Rearrange Code",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "code.cleanup",
+          "label": "Code Cleanup…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "code.commentLine",
+          "label": "Comment with Line Comment",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "code.commentBlock",
+          "label": "Comment with Block Comment",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "code.extendSelection",
+          "label": "Extend Selection",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "code.shrinkSelection",
+          "label": "Shrink Selection",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "code.duplicateLine",
+          "label": "Duplicate Line or Selection",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "code.deleteLine",
+          "label": "Delete Line",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "code.moveStatementUp",
+          "label": "Move Statement Up",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "code.moveStatementDown",
+          "label": "Move Statement Down",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "code.moveElementLeft",
+          "label": "Move Element Left",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "code.moveElementRight",
+          "label": "Move Element Right",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "code.moveLineUp",
+          "label": "Move Line Up",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "code.moveLineDown",
+          "label": "Move Line Down",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "submenu",
+          "id": "folding",
+          "label": "Folding",
+          "children": [
+            {
+              "kind": "action",
+              "id": "code.foldToggle",
+              "label": "Expand/Collapse",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "code.foldAll",
+              "label": "Collapse All",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "code.unfoldAll",
+              "label": "Expand All",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "submenu",
+              "id": "expandToLevel",
+              "label": "Expand to Level",
+              "children": [
+                {
+                  "kind": "action",
+                  "id": "code.expandToLevel1",
+                  "label": "1",
+                  "hint": null,
+                  "arg": null,
+                  "checked": null
+                },
+                {
+                  "kind": "action",
+                  "id": "code.expandToLevel2",
+                  "label": "2",
+                  "hint": null,
+                  "arg": null,
+                  "checked": null
+                },
+                {
+                  "kind": "action",
+                  "id": "code.expandToLevel3",
+                  "label": "3",
+                  "hint": null,
+                  "arg": null,
+                  "checked": null
+                },
+                {
+                  "kind": "action",
+                  "id": "code.expandToLevel4",
+                  "label": "4",
+                  "hint": null,
+                  "arg": null,
+                  "checked": null
+                },
+                {
+                  "kind": "action",
+                  "id": "code.expandToLevel5",
+                  "label": "5",
+                  "hint": null,
+                  "arg": null,
+                  "checked": null
+                }
+              ]
+            },
+            {
+              "kind": "submenu",
+              "id": "expandAllToLevel",
+              "label": "Expand All to Level",
+              "children": [
+                {
+                  "kind": "action",
+                  "id": "code.expandAllToLevel1",
+                  "label": "1",
+                  "hint": null,
+                  "arg": null,
+                  "checked": null
+                },
+                {
+                  "kind": "action",
+                  "id": "code.expandAllToLevel2",
+                  "label": "2",
+                  "hint": null,
+                  "arg": null,
+                  "checked": null
+                },
+                {
+                  "kind": "action",
+                  "id": "code.expandAllToLevel3",
+                  "label": "3",
+                  "hint": null,
+                  "arg": null,
+                  "checked": null
+                },
+                {
+                  "kind": "action",
+                  "id": "code.expandAllToLevel4",
+                  "label": "4",
+                  "hint": null,
+                  "arg": null,
+                  "checked": null
+                },
+                {
+                  "kind": "action",
+                  "id": "code.expandAllToLevel5",
+                  "label": "5",
+                  "hint": null,
+                  "arg": null,
+                  "checked": null
+                }
+              ]
+            },
+            {
+              "kind": "separator"
+            },
+            {
+              "kind": "action",
+              "id": "code.expandDocComments",
+              "label": "Expand Doc Comments",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "code.collapseDocComments",
+              "label": "Collapse Doc Comments",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "separator"
+            },
+            {
+              "kind": "action",
+              "id": "code.collapseBlock",
+              "label": "Fold Code Block",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "code.foldSelection",
+              "label": "Fold Selection / Remove Region",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            }
+          ]
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "analyze.inspectCode",
+          "label": "Inspect Code…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "submenu",
+          "id": "analyzeCode",
+          "label": "Analyze Code",
+          "children": [
+            {
+              "kind": "action",
+              "id": "analyze.inspectFile",
+              "label": "Inspect Current File",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "analyze.locateDuplicates",
+              "label": "Locate Duplicates…",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            }
+          ]
+        },
+        {
+          "kind": "action",
+          "id": "analyze.stackTrace",
+          "label": "Analyze Stack Trace or Thread Dump…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        }
+      ]
+    },
+    {
+      "kind": "submenu",
+      "id": "refactor",
+      "label": "Refactor",
+      "children": [
+        {
+          "kind": "action",
+          "id": "refactor.thisMenu",
+          "label": "Refactor This…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "refactor.rename",
+          "label": "Rename…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "refactor.changeSignature",
+          "label": "Change Signature…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "refactor.extractVariable",
+          "label": "Introduce Variable…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "refactor.extractConstant",
+          "label": "Introduce Constant…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "refactor.extractField",
+          "label": "Introduce Field…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "refactor.extractParameter",
+          "label": "Introduce Parameter…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "refactor.extractMethod",
+          "label": "Extract Method…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "refactor.extractInterface",
+          "label": "Extract Interface…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "refactor.extractTypeAlias",
+          "label": "Extract Type Alias…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "refactor.inline",
+          "label": "Inline…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "refactor.pullMembersUp",
+          "label": "Pull Members Up…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "refactor.pushMembersDown",
+          "label": "Push Members Down…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "refactor.move",
+          "label": "Move…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "project.copyElement",
+          "label": "Copy…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "refactor.safeDelete",
+          "label": "Safe Delete…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        }
+      ]
+    },
+    {
+      "kind": "submenu",
+      "id": "build",
+      "label": "Build",
+      "children": [
+        {
+          "kind": "action",
+          "id": "build.buildProject",
+          "label": "Build Project",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "build.buildModule",
+          "label": "Build Module",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "build.compileFile",
+          "label": "Recompile",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "build.rebuildProject",
+          "label": "Rebuild Project",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "build.buildArtifacts",
+          "label": "Build Artifacts",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        }
+      ]
+    },
+    {
+      "kind": "submenu",
+      "id": "run",
+      "label": "Run",
+      "children": [
+        {
+          "kind": "action",
+          "id": "run.run",
+          "label": "Run",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "run.debug",
+          "label": "Debug",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "run.runContext",
+          "label": "Run Context Configuration",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "run.debugContext",
+          "label": "Debug Context Configuration",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "run.coverage",
+          "label": "Run with Coverage",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "run.profile",
+          "label": "Profile",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "profiler.openSnapshot",
+          "label": "Open Profiler Snapshot…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "run.stop",
+          "label": "Stop",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "run.chooseConfig",
+          "label": "Run…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "run.chooseDebugConfig",
+          "label": "Debug…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "runAnything.show",
+          "label": "Run Anything…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "run.editConfigs",
+          "label": "Edit Configurations…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "run.updateApplication",
+          "label": "Update Application",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "debug.attachToProcess",
+          "label": "Attach to Process…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "debug.resume",
+          "label": "Resume Program",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "debug.pause",
+          "label": "Pause Program",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "debug.stepOver",
+          "label": "Step Over",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "debug.forceStepOver",
+          "label": "Force Step Over",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "debug.stepInto",
+          "label": "Step Into",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "debug.forceStepInto",
+          "label": "Force Step Into",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "debug.smartStepInto",
+          "label": "Smart Step Into",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "debug.stepOut",
+          "label": "Step Out",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "debug.runToCursor",
+          "label": "Run to Cursor",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "debug.forceRunToCursor",
+          "label": "Force Run to Cursor",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "debug.showExecutionPoint",
+          "label": "Show Execution Point",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "debug.resetFrame",
+          "label": "Reset Frame",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "debug.evaluate",
+          "label": "Evaluate Expression…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "debug.quickEvaluate",
+          "label": "Quick Evaluate Expression",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "submenu",
+          "id": "debuggingActions",
+          "label": "Debugging Actions",
+          "children": [
+            {
+              "kind": "action",
+              "id": "debug.reloadChangedClasses",
+              "label": "Reload Changed Classes",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            }
+          ]
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "coverage.hide",
+          "label": "Hide Coverage",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "debug.toggleBreakpoint",
+          "label": "Toggle Line Breakpoint",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "debug.toggleTemporaryBreakpoint",
+          "label": "Toggle Temporary Line Breakpoint",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "debug.toggleMethodBreakpoint",
+          "label": "Toggle Method Breakpoint",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "debug.toggleFieldWatchpoint",
+          "label": "Toggle Field Watchpoint",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "debug.viewBreakpoints",
+          "label": "View Breakpoints…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        }
+      ]
+    },
+    {
+      "kind": "submenu",
+      "id": "git",
+      "label": "Git",
+      "children": [
+        {
+          "kind": "action",
+          "id": "vcs.commit",
+          "label": "Commit…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "vcs.push",
+          "label": "Push…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "vcs.update",
+          "label": "Update Project…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "vcs.pull",
+          "label": "Pull…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "vcs.fetch",
+          "label": "Fetch",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "vcs.unshallow",
+          "label": "Fetch Full History",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "vcs.merge",
+          "label": "Merge…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "vcs.merge.abort",
+          "label": "Abort Merge",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "vcs.rebase",
+          "label": "Rebase…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "vcs.rebase.abort",
+          "label": "Abort Rebase",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "vcs.rebase.continue",
+          "label": "Continue Rebase",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "vcs.rebase.skip",
+          "label": "Skip Commit",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "vcs.resolveConflicts",
+          "label": "Resolve Conflicts…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "vcs.branches",
+          "label": "Branches…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "vcs.newBranch",
+          "label": "New Branch…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "vcs.newTag",
+          "label": "New Tag…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "vcs.resetHead",
+          "label": "Reset HEAD…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "vcs.newWorktree",
+          "label": "New Worktree…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "vcs.worktrees",
+          "label": "Worktrees…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "vcs.showLog",
+          "label": "Show Git Log",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "submenu",
+          "id": "gitPatch",
+          "label": "Patch",
+          "children": [
+            {
+              "kind": "action",
+              "id": "vcs.createPatch",
+              "label": "Create Patch…",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "vcs.applyPatch",
+              "label": "Apply Patch…",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "vcs.applyPatchFromClipboard",
+              "label": "Apply Patch from Clipboard…",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            }
+          ]
+        },
+        {
+          "kind": "submenu",
+          "id": "gitUncommittedChanges",
+          "label": "Uncommitted Changes",
+          "children": [
+            {
+              "kind": "action",
+              "id": "vcs.shelve",
+              "label": "Shelve Changes…",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "vcs.showShelf",
+              "label": "Show Shelf",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "vcs.stash",
+              "label": "Stash Changes…",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "vcs.showStashes",
+              "label": "Show Stash",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "vcs.unstash",
+              "label": "Unstash Changes…",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "vcs.rollback",
+              "label": "Rollback…",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            }
+          ]
+        },
+        {
+          "kind": "submenu",
+          "id": "gitCurrentFile",
+          "label": "Current File",
+          "children": [
+            {
+              "kind": "action",
+              "id": "vcs.addToVcs",
+              "label": "Add to VCS",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "separator"
+            },
+            {
+              "kind": "action",
+              "id": "vcs.annotate",
+              "label": "Annotate with Git Blame",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "vcs.showDiff",
+              "label": "Show Diff",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "vcs.compareWithBranch",
+              "label": "Compare with Branch or Revision…",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "vcs.showHistory",
+              "label": "Show History",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "vcs.showHistoryForSelection",
+              "label": "Show History for Selection",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "separator"
+            },
+            {
+              "kind": "action",
+              "id": "vcs.localHistory",
+              "label": "Local History",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "localHistory.putLabel",
+              "label": "Put Label…",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            }
+          ]
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "submenu",
+          "id": "gitHub",
+          "label": "GitHub",
+          "children": [
+            {
+              "kind": "action",
+              "id": "github.pullRequests",
+              "label": "View Pull Requests",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "github.createPullRequest",
+              "label": "Create Pull Request…",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "github.checkoutPullRequest",
+              "label": "Checkout Pull Request…",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "github.openInBrowser",
+              "label": "Open on GitHub",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            }
+          ]
+        },
+        {
+          "kind": "action",
+          "id": "vcs.manageRemotes",
+          "label": "Manage Remotes…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "vcs.clone",
+          "label": "Clone…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "vcs.operations",
+          "label": "VCS Operations Popup…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "vcs.revert.continue",
+          "label": "Continue Revert",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "vcs.revert.abort",
+          "label": "Abort Revert",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "vcs.cherryPick.continue",
+          "label": "Continue Cherry-Pick",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "vcs.cherryPick.abort",
+          "label": "Abort Cherry-Pick",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        }
+      ]
+    },
+    {
+      "kind": "submenu",
+      "id": "tools",
+      "label": "Tools",
+      "children": [
+        {
+          "kind": "action",
+          "id": "code.saveAsLiveTemplate",
+          "label": "Save as Live Template…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "http.newRequest",
+          "label": "New HTTP Request",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "http.showToolWindow",
+          "label": "HTTP Client",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "db.showToolWindow",
+          "label": "Database",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "db.newDataSource",
+          "label": "New Data Source…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "db.openConsole",
+          "label": "Open Query Console",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "ssh.startSession",
+          "label": "Start SSH Session…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "ssh.configurations",
+          "label": "SSH Configurations…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "submenu",
+          "id": "deployment",
+          "label": "Deployment",
+          "children": [
+            {
+              "kind": "action",
+              "id": "deployment.uploadToDefault",
+              "label": "Upload to Default Server",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "deployment.uploadTo",
+              "label": "Upload to…",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "deployment.downloadFromDefault",
+              "label": "Download from Default Server",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "deployment.downloadFrom",
+              "label": "Download from…",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "deployment.syncWith",
+              "label": "Sync with Deployed…",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "deployment.deleteFromServer",
+              "label": "Delete from Server",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "separator"
+            },
+            {
+              "kind": "action",
+              "id": "deployment.toggleAutoUpload",
+              "label": "Automatic Upload",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "deployment.browseRemoteHost",
+              "label": "Browse Remote Host",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "deployment.openInBrowser",
+              "label": "Open in Browser",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "deployment.configure",
+              "label": "Configuration…",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            }
+          ]
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "vim.toggle",
+          "label": "Vim",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        }
+      ]
+    },
+    {
+      "kind": "submenu",
+      "id": "window",
+      "label": "Window",
+      "children": [
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "submenu",
+          "id": "toolWindowLayouts",
+          "label": "Tool Window Layouts",
+          "children": [
+            {
+              "kind": "action",
+              "id": "layout.restoreDefault",
+              "label": "Restore Default Layout",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "separator"
+            },
+            {
+              "kind": "action",
+              "id": "layout.restoreCurrent",
+              "label": "Restore Current Layout",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "layout.saveCurrent",
+              "label": "Save Changes in Current Layout",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "layout.save",
+              "label": "Save Current Layout as…",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            }
+          ]
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "submenu",
+          "id": "activeToolWindow",
+          "label": "Active Tool Window",
+          "children": [
+            {
+              "kind": "action",
+              "id": "toolwindow.hideActive",
+              "label": "Hide Active Tool Window",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.hideSide",
+              "label": "Hide Side Tool Windows",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.maximize",
+              "label": "Maximize Tool Window",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.closeContent",
+              "label": "Close Active Tab",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "submenu",
+              "id": "resizeToolWindow",
+              "label": "Resize",
+              "children": [
+                {
+                  "kind": "action",
+                  "id": "toolwindow.resizeLeft",
+                  "label": "Stretch to Left",
+                  "hint": null,
+                  "arg": null,
+                  "checked": null
+                },
+                {
+                  "kind": "action",
+                  "id": "toolwindow.resizeRight",
+                  "label": "Stretch to Right",
+                  "hint": null,
+                  "arg": null,
+                  "checked": null
+                },
+                {
+                  "kind": "action",
+                  "id": "toolwindow.resizeUp",
+                  "label": "Stretch to Top",
+                  "hint": null,
+                  "arg": null,
+                  "checked": null
+                },
+                {
+                  "kind": "action",
+                  "id": "toolwindow.resizeDown",
+                  "label": "Stretch to Bottom",
+                  "hint": null,
+                  "arg": null,
+                  "checked": null
+                }
+              ]
+            },
+            {
+              "kind": "separator"
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.jumpToLast",
+              "label": "Jump to Last Tool Window",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "toolwindow.focusEditor",
+              "label": "Focus Editor",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            }
+          ]
+        },
+        {
+          "kind": "submenu",
+          "id": "editorTabs",
+          "label": "Editor Tabs",
+          "children": [
+            {
+              "kind": "action",
+              "id": "editor.nextTab",
+              "label": "Select Next Tab",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "editor.prevTab",
+              "label": "Select Previous Tab",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "separator"
+            },
+            {
+              "kind": "action",
+              "id": "editor.pinTab",
+              "label": "Pin Tab",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "editor.closeTab",
+              "label": "Close Tab",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "editor.closeOtherTabs",
+              "label": "Close Other Tabs",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "editor.closeAllTabs",
+              "label": "Close All Tabs",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "editor.reopenClosedTab",
+              "label": "Reopen Closed Tab",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "separator"
+            },
+            {
+              "kind": "action",
+              "id": "editor.splitRight",
+              "label": "Split Right",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "editor.splitDown",
+              "label": "Split Down",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "editor.unsplit",
+              "label": "Unsplit",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "editor.moveToOppositeGroup",
+              "label": "Move to Opposite Group",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "editor.openInOppositeGroup",
+              "label": "Open in Opposite Group",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "editor.changeSplitOrientation",
+              "label": "Change Splitter Orientation",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "editor.unsplitAll",
+              "label": "Unsplit All",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "editor.nextSplitter",
+              "label": "Go to Next Splitter",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            },
+            {
+              "kind": "action",
+              "id": "editor.prevSplitter",
+              "label": "Go to Previous Splitter",
+              "hint": null,
+              "arg": null,
+              "checked": null
+            }
+          ]
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "window.new",
+          "label": "New Window",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "window.mergeAllWindows",
+          "label": "Merge All Project Windows",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "window.detachTab",
+          "label": "Move Tab to New Window",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "window.nextTab",
+          "label": "Next Project Tab",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "window.previousTab",
+          "label": "Previous Project Tab",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "window.next",
+          "label": "Next Project Window",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "window.previous",
+          "label": "Previous Project Window",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        }
+      ]
+    },
+    {
+      "kind": "submenu",
+      "id": "help",
+      "label": "Help",
+      "children": [
+        {
+          "kind": "action",
+          "id": "navigate.findAction",
+          "label": "Find Action…",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "help.keymapReference",
+          "label": "Keymap Reference",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "id": "app.whatsNew",
+          "label": "What's New",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        },
+        {
+          "kind": "action",
+          "id": "help.showLog",
+          "label": "Show Log in Finder",
+          "hint": null,
+          "arg": null,
+          "checked": null
+        }
+      ]
+    }
+  ]
+}

@@ -3,7 +3,8 @@
   "status": "establishing",
   "reference": {
     "application": "OpenIDEA",
-    "source_commit": "fe3e647abb804cffbfff6bd8de42e01762d6de40",
+    "source_commit": "cc5d9d95e4f97a033c97b4a4753047db3b3d1a73",
+    "reference_files_commit": "fe3e647abb804cffbfff6bd8de42e01762d6de40",
     "version": "0.1.54",
     "theme": "light",
     "density": "regular",

@@ -15,6 +15,7 @@ mod icons_generated;
 mod java;
 mod logcat;
 mod lsp;
+mod openidea_theme;
 mod pr_diff;
 mod project;
 mod recent;
@@ -27,16 +28,22 @@ mod theme;
 mod todo;
 mod ui;
 
+#[cfg(test)]
+mod visual_capture;
+mod welcome;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ::theme::{ActiveTheme, LoadThemes};
+use ::theme::{ActiveTheme, GlobalTheme, LoadThemes, ThemeRegistry};
 use app::{InitialState, Workbench};
 use gpui::{
-    App, AppContext as _, Bounds, KeyBinding, WindowBounds, WindowOptions, actions, px, size,
+    App, AppContext as _, Bounds, KeyBinding, Menu, MenuItem, WindowBounds, WindowOptions, actions,
+    px, size,
 };
 use gpui_platform::application;
 use host::NativeHost;
+use rustidea_design::workbench::{MenuNode, openidea_menu};
 use settings::SettingsStore;
 
 actions!(
@@ -47,13 +54,78 @@ actions!(
         RenameSymbol,
         CloseTab,
         ToggleSplit,
+        SearchEverywhere,
+        SearchEverywhereNextTab,
+        SearchEverywherePrevTab,
+        GoToClass,
         ToggleQuickOpen,
         ToggleCommandPalette,
         ToggleSymbolSearch,
         FindUsages,
-        ToggleBookmark
+        ToggleBookmark,
+        ToggleProjectWindow,
+        ToggleBookmarksWindow,
+        ToggleFindWindow,
+        ToggleRunWindow,
+        ToggleDebugWindow,
+        ToggleProblemsWindow,
+        ToggleStructureWindow,
+        ToggleServicesWindow,
+        ToggleGitWindow,
+        ToggleTerminalWindow
     ]
 );
+
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = rustidea_zed, no_json, no_register)]
+struct OpenIdeMenuAction {
+    id: String,
+    arg: Option<String>,
+}
+
+fn menu_items(nodes: &[MenuNode]) -> Vec<MenuItem> {
+    nodes
+        .iter()
+        .map(|node| match node {
+            MenuNode::Separator => MenuItem::separator(),
+            MenuNode::Submenu {
+                label, children, ..
+            } => MenuItem::submenu(Menu::new(label.clone()).items(menu_items(children))),
+            MenuNode::Action {
+                id,
+                label,
+                checked,
+                arg,
+                ..
+            } => MenuItem::action(
+                label.clone(),
+                OpenIdeMenuAction {
+                    id: id.clone(),
+                    arg: menu_action_arg(arg),
+                },
+            )
+            .checked(checked.unwrap_or(false)),
+        })
+        .collect()
+}
+
+fn menu_action_arg(arg: &Option<serde_json::Value>) -> Option<String> {
+    arg.as_ref()
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned)
+}
+
+fn application_menus() -> Vec<Menu> {
+    openidea_menu()
+        .iter()
+        .filter_map(|node| match node {
+            MenuNode::Submenu {
+                label, children, ..
+            } => Some(Menu::new(label.clone()).items(menu_items(children))),
+            _ => None,
+        })
+        .collect()
+}
 
 fn main() {
     let current_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
@@ -70,51 +142,59 @@ fn main() {
                 current_dir
             }
         });
-    let initial_file = std::env::args().nth(2).map(PathBuf::from);
+    let initial_files: Vec<PathBuf> = std::env::args().skip(2).map(PathBuf::from).collect();
     let host = NativeHost::start().unwrap_or_else(|error| {
         panic!("start OpenIDEA backend: {error:#}");
     });
+    let welcome_only = std::env::var_os("RUSTIDEA_ZED_WELCOME").is_some();
     let host_for_open = host.clone();
     let root_for_open = root.clone();
-    let initial_file_for_open = initial_file.clone();
-    let (project, root_listing, initial_document) = host.runtime().block_on(async move {
-        let project = host_for_open
-            .open_project(&root_for_open)
-            .await
-            .unwrap_or_else(|error| panic!("open {}: {}", root_for_open.display(), error.message));
-        if std::env::var_os("RUSTIDEA_ZED_TRUST").is_some()
-            && let Err(error) = host_for_open
-                .set_project_trust(&root_for_open, true, false)
+    let initial_files_for_open = initial_files.clone();
+    let mut startup_project = (!welcome_only).then(|| {
+        host.runtime().block_on(async move {
+            let project = host_for_open
+                .open_project(&root_for_open)
                 .await
-        {
-            eprintln!("WORKBENCH_TRUST_ERROR {}", error.message);
-        }
-        let listing = host_for_open
-            .read_dir(&root_for_open)
-            .await
-            .unwrap_or_else(|error| {
-                eprintln!("WORKBENCH_TREE_ERROR {}", error.message);
-                Vec::new()
-            });
-        let initial_document = match initial_file_for_open {
-            Some(path) => match host_for_open.open_document(&path).await {
-                Ok(document) => Some(document),
-                Err(error) => {
-                    eprintln!("WORKBENCH_INITIAL_DOC_ERROR {}", error.message);
-                    None
+                .unwrap_or_else(|error| {
+                    panic!("open {}: {}", root_for_open.display(), error.message)
+                });
+            if std::env::var_os("RUSTIDEA_ZED_TRUST").is_some()
+                && let Err(error) = host_for_open
+                    .set_project_trust(&root_for_open, true, false)
+                    .await
+            {
+                eprintln!("WORKBENCH_TRUST_ERROR {}", error.message);
+            }
+            let listing = host_for_open
+                .read_dir(&root_for_open)
+                .await
+                .unwrap_or_else(|error| {
+                    eprintln!("WORKBENCH_TREE_ERROR {}", error.message);
+                    Vec::new()
+                });
+            let mut documents = Vec::new();
+            for path in initial_files_for_open {
+                match host_for_open.open_document(&path).await {
+                    Ok(document) => documents.push(document),
+                    Err(error) => eprintln!(
+                        "WORKBENCH_INITIAL_DOC_ERROR {}: {}",
+                        path.display(),
+                        error.message
+                    ),
                 }
-            },
-            None => None,
-        };
-        (project, listing, initial_document)
+            }
+            (project, listing, documents)
+        })
     });
-    eprintln!(
-        "WORKBENCH_PROJECT_OPEN name={} trusted={} tree_rows={} initial_doc={}",
-        project.name,
-        project.trusted,
-        root_listing.len(),
-        initial_document.is_some()
-    );
+    if let Some((project, root_listing, initial_documents)) = startup_project.as_ref() {
+        eprintln!(
+            "WORKBENCH_PROJECT_OPEN name={} trusted={} tree_rows={} initial_doc={}",
+            project.name,
+            project.trusted,
+            root_listing.len(),
+            initial_documents.len()
+        );
+    }
 
     application()
         .with_assets(crate::assets::WorkbenchAssets)
@@ -122,11 +202,55 @@ fn main() {
             if let Err(error) = ::assets::Assets.load_fonts(cx) {
                 panic!("load editor fonts: {error:#}");
             }
-            let settings_store = SettingsStore::new(cx, &settings::default_settings());
+            if let Err(error) = crate::assets::load_openidea_fonts(cx) {
+                panic!("load OpenIDEA fonts: {error:#}");
+            }
+            let mut defaults: settings::SettingsContent =
+                serde_json_lenient::from_str(&settings::default_settings())
+                    .expect("parse Zed default settings");
+            defaults.theme.theme = Some(settings::ThemeSelection::Static(settings::ThemeName(
+                "One Light".into(),
+            )));
+            defaults.theme.buffer_font_size = Some(settings::FontSize(13.0));
+            defaults.theme.buffer_line_height =
+                Some(settings::BufferLineHeight::Custom(22.0 / 13.0));
+            defaults.theme.ui_font_family = Some(settings::FontFamilyName("Inter Variable".into()));
+            defaults.theme.buffer_font_family =
+                Some(settings::FontFamilyName("JetBrains Mono".into()));
+            defaults.theme.ui_font_size = Some(settings::FontSize(13.0));
+            defaults.editor.scrollbar.get_or_insert_default().show =
+                Some(settings::ShowScrollbar::Always);
+            defaults.vim_mode = Some(false);
+            let vim = defaults.vim.get_or_insert_default();
+            vim.cursor_shape = Some(settings::CursorShapeSettings {
+                normal: Some(settings::CursorShape::Bar),
+                replace: Some(settings::CursorShape::Underline),
+                visual: Some(settings::CursorShape::Block),
+                insert: Some(settings::VimInsertModeCursorShape::Bar),
+            });
+            let defaults = serde_json::to_string(&defaults).expect("serialize Zed defaults");
+            let settings_store = SettingsStore::new(cx, &defaults);
             cx.set_global(settings_store);
             theme_settings::init(LoadThemes::All(Box::new(::assets::Assets)), cx);
+            if let Ok(light) = ThemeRegistry::global(cx).get("One Light") {
+                let mut theme = (*light).clone();
+                theme.id = "openidea-light".into();
+                theme.name = "OpenIDEA Light".into();
+                openidea_theme::apply(&mut theme, theme::ThemeMode::Light);
+                let theme = Arc::new(theme);
+                ThemeRegistry::global(cx).insert_themes([(*theme).clone()]);
+                GlobalTheme::update_theme(cx, theme);
+            }
+            if let Ok(dark) = ThemeRegistry::global(cx).get("One Dark") {
+                let mut theme = (*dark).clone();
+                theme.id = "openidea-dark".into();
+                theme.name = "OpenIDEA Dark".into();
+                openidea_theme::apply(&mut theme, theme::ThemeMode::Dark);
+                ThemeRegistry::global(cx).insert_themes([theme]);
+            }
             release_channel::init(semver::Version::new(0, 0, 0), cx);
             editor::init(cx);
+            vim::init(cx);
             let language_registry = Arc::new(language::LanguageRegistry::new(
                 cx.background_executor().clone(),
             ));
@@ -140,27 +264,55 @@ fn main() {
             if let Err(error) = java::register(&language_registry) {
                 eprintln!("WORKBENCH_JAVA_LANGUAGE_ERROR {error:#}");
             }
-            match settings::KeymapFile::load_asset_allow_partial_failure(
-                settings::DEFAULT_KEYMAP_PATH,
-                cx,
-            ) {
-                Ok(bindings) => {
-                    eprintln!("WORKBENCH_KEYMAP bindings={}", bindings.len());
-                    cx.bind_keys(bindings);
-                }
-                Err(error) => eprintln!("WORKBENCH_DEFAULT_KEYMAP_ERROR {error:#}"),
+            let native_bindings = app::native_action_keybindings();
+            eprintln!(
+                "WORKBENCH_KEYMAP openidea_bindings={}",
+                native_bindings.len()
+            );
+            for (keystroke, id) in native_bindings {
+                let keystroke: &'static str = Box::leak(keystroke.into_boxed_str());
+                cx.bind_keys([KeyBinding::new(
+                    keystroke,
+                    OpenIdeMenuAction {
+                        id,
+                        arg: None,
+                    },
+                    None,
+                )]);
             }
             cx.bind_keys([
                 KeyBinding::new("cmd-s", SaveDocument, Some("Editor")),
                 KeyBinding::new("cmd-shift-s", SaveDocumentAs, None),
-                KeyBinding::new("f2", RenameSymbol, Some("Editor")),
+                KeyBinding::new("shift-f6", RenameSymbol, Some("Editor")),
                 KeyBinding::new("cmd-w", CloseTab, None),
                 KeyBinding::new("cmd-\\", ToggleSplit, None),
-                KeyBinding::new("cmd-p", ToggleQuickOpen, None),
-                KeyBinding::new("cmd-shift-p", ToggleCommandPalette, None),
-                KeyBinding::new("cmd-shift-o", ToggleSymbolSearch, None),
+                KeyBinding::new("shift shift", SearchEverywhere, None),
+                KeyBinding::new(
+                    "tab",
+                    SearchEverywhereNextTab,
+                    Some("SearchEverywhere"),
+                ),
+                KeyBinding::new(
+                    "shift-tab",
+                    SearchEverywherePrevTab,
+                    Some("SearchEverywhere"),
+                ),
+                KeyBinding::new("cmd-o", GoToClass, None),
+                KeyBinding::new("cmd-shift-o", ToggleQuickOpen, None),
+                KeyBinding::new("cmd-alt-o", ToggleSymbolSearch, None),
+                KeyBinding::new("cmd-shift-a", ToggleCommandPalette, None),
                 KeyBinding::new("alt-f7", FindUsages, None),
                 KeyBinding::new("f3", ToggleBookmark, None),
+                KeyBinding::new("cmd-1", ToggleProjectWindow, None),
+                KeyBinding::new("cmd-2", ToggleBookmarksWindow, None),
+                KeyBinding::new("cmd-3", ToggleFindWindow, None),
+                KeyBinding::new("cmd-4", ToggleRunWindow, None),
+                KeyBinding::new("cmd-5", ToggleDebugWindow, None),
+                KeyBinding::new("cmd-6", ToggleProblemsWindow, None),
+                KeyBinding::new("cmd-7", ToggleStructureWindow, None),
+                KeyBinding::new("cmd-8", ToggleServicesWindow, None),
+                KeyBinding::new("cmd-9", ToggleGitWindow, None),
+                KeyBinding::new("alt-f12", ToggleTerminalWindow, None),
                 KeyBinding::new("backspace", editor::actions::Backspace, Some("Editor")),
                 KeyBinding::new("delete", editor::actions::Delete, Some("Editor")),
                 KeyBinding::new("left", editor::actions::MoveLeft, Some("Editor")),
@@ -240,8 +392,42 @@ fn main() {
                     KeyBinding::new("escape", InputCancel, Some("TextInput")),
                 ]);
             }
+            cx.set_menus(application_menus());
 
-            let bounds = Bounds::centered(None, size(px(1280.), px(820.)), cx);
+            if welcome_only {
+                let bounds = Bounds::centered(None, size(px(1600.), px(900.)), cx);
+                let host = host.clone();
+                let language_registry = language_registry.clone();
+                let window = cx
+                    .open_window(
+                        WindowOptions {
+                            window_bounds: Some(WindowBounds::Windowed(bounds)),
+                            titlebar: Some(gpui::TitlebarOptions {
+                                title: Some("Welcome to OpenIDEA".into()),
+                                appears_transparent: true,
+                                traffic_light_position: Some(gpui::point(px(9.), px(9.))),
+                            }),
+                            ..Default::default()
+                        },
+                        move |window, cx| {
+                            cx.new(|cx| {
+                                welcome::Welcome::new(host, language_registry, window, cx)
+                            })
+                        },
+                    )
+                    .expect("open OpenIDEA Welcome window");
+                let welcome_handle = window;
+                window
+                    .update(cx, |welcome, _, _| {
+                        welcome.set_window_handle(welcome_handle)
+                    })
+                    .expect("attach Welcome window handle");
+                return;
+            }
+            let Some((project, root_listing, initial_documents)) = startup_project.take() else {
+                return;
+            };
+            let bounds = Bounds::centered(None, size(px(1600.), px(900.)), cx);
             let host = host.clone();
             let root = root.clone();
             let window = cx
@@ -250,7 +436,8 @@ fn main() {
                         window_bounds: Some(WindowBounds::Windowed(bounds)),
                         titlebar: Some(gpui::TitlebarOptions {
                             title: Some("RustIdea".into()),
-                            ..Default::default()
+                            appears_transparent: true,
+                            traffic_light_position: Some(gpui::point(px(9.), px(9.))),
                         }),
                         ..Default::default()
                     },
@@ -260,7 +447,7 @@ fn main() {
                         let language_registry = language_registry.clone();
                         let project = project;
                         let root_listing = root_listing;
-                        let initial_document = initial_document;
+                        let initial_documents = initial_documents;
                         cx.new(|cx| {
                             Workbench::new(
                                 host,
@@ -269,7 +456,7 @@ fn main() {
                                 InitialState {
                                     project,
                                     root_listing,
-                                    document: initial_document,
+                                    documents: initial_documents,
                                 },
                                 window,
                                 cx,
@@ -355,6 +542,10 @@ fn main() {
                     std::env::var("RUSTIDEA_ZED_SMOKE_COMMAND_PALETTE").ok();
                 let smoke_command_execute =
                     std::env::var("RUSTIDEA_ZED_SMOKE_COMMAND_EXEC").ok();
+                let smoke_search_everywhere =
+                    std::env::var("RUSTIDEA_ZED_SMOKE_SEARCH_EVERYWHERE").ok();
+                let smoke_search_everywhere_tab =
+                    std::env::var("RUSTIDEA_ZED_SMOKE_SEARCH_EVERYWHERE_TAB").ok();
                 let smoke_symbol = std::env::var("RUSTIDEA_ZED_SMOKE_SYMBOL").ok();
                 let smoke_usages = std::env::var("RUSTIDEA_ZED_SMOKE_USAGES").ok();
                 let smoke_settings =
@@ -585,6 +776,14 @@ fn main() {
                                 }
                                 if let Some(query) = &smoke_command_execute {
                                     app.smoke_command_palette_execute(query.clone(), window, cx);
+                                }
+                                if let Some(query) = &smoke_search_everywhere {
+                                    app.smoke_search_everywhere(
+                                        query.clone(),
+                                        smoke_search_everywhere_tab.clone(),
+                                        window,
+                                        cx,
+                                    );
                                 }
                                 if let Some(query) = &smoke_symbol {
                                     app.smoke_symbol_search(query.clone(), window, cx);
@@ -1068,4 +1267,42 @@ fn main() {
                     .expect("run workbench smoke");
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn actions(nodes: &[MenuNode], found: &mut Vec<(String, Option<String>)>) {
+        for node in nodes {
+            match node {
+                MenuNode::Action { id, arg, .. } => found.push((id.clone(), menu_action_arg(arg))),
+                MenuNode::Submenu { children, .. } => actions(children, found),
+                MenuNode::Separator => {}
+            }
+        }
+    }
+
+    #[test]
+    fn pinned_menu_actions_are_registered_and_recent_paths_survive() {
+        let contributions = rustidea_design::workbench::openidea_tool_windows();
+        let mut found = Vec::new();
+        actions(openidea_menu(), &mut found);
+        for (id, _) in &found {
+            assert!(
+                contributions.actions.contains(id),
+                "menu action {id} is missing from the pinned Action Registry"
+            );
+        }
+        let recent = found
+            .iter()
+            .filter(|(id, _)| id == "file.openRecentProject")
+            .map(|(_, arg)| arg.as_deref().filter(|path| path.starts_with('/')))
+            .collect::<Vec<_>>();
+        assert_eq!(recent.len(), 5, "pinned Open Recent rows changed");
+        assert!(
+            recent.iter().all(Option::is_some),
+            "Open Recent menu rows must carry their real project path"
+        );
+    }
 }

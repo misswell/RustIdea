@@ -66,6 +66,37 @@ impl Default for Metrics {
 }
 
 impl Metrics {
+    /// The first concrete family in OpenIDEA's CSS font stack. GPUI takes a
+    /// family name, not a CSS `font-family` list, so passing `--font-ui` or
+    /// `--font-mono` verbatim makes it fall back to the system font.
+    fn first_family(stack: &str) -> Option<&str> {
+        stack.split(',').find_map(|family| {
+            let family = family.trim();
+            if family.starts_with("var(") {
+                return None;
+            }
+            Some(
+                family
+                    .strip_prefix('"')
+                    .and_then(|family| family.strip_suffix('"'))
+                    .or_else(|| {
+                        family
+                            .strip_prefix('\'')
+                            .and_then(|family| family.strip_suffix('\''))
+                    })
+                    .unwrap_or(family),
+            )
+        })
+    }
+
+    pub fn ui_font_family(&self) -> &str {
+        Self::first_family(&self.font_ui).unwrap_or(".SystemUIFont")
+    }
+
+    pub fn mono_font_family(&self) -> &str {
+        Self::first_family(&self.font_mono).unwrap_or("Menlo")
+    }
+
     pub fn from_tokens(tokens: &TokenSet) -> Self {
         let px = |name: &str, fallback: f32| tokens.px(name).unwrap_or(fallback);
         Self {
@@ -160,6 +191,8 @@ mod tests {
         assert_eq!(metrics.island_gap, 6.0);
         assert_eq!(metrics.island_radius, 10.0);
         assert_eq!(metrics.font_ui_size, 13.0);
+        assert_eq!(metrics.ui_font_family(), "Inter Variable");
+        assert_eq!(metrics.mono_font_family(), "JetBrains Mono");
         assert_eq!(metrics.stripe_button_gap(), 10.0);
         assert_eq!(metrics.stripe_width(false), 40.0);
     }

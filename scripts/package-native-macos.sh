@@ -97,7 +97,8 @@ Source and reproducible build information:
 - revision: $source_revision
 - branch: $source_branch
 - Zed: https://github.com/zed-industries/zed at $zed_revision
-- OpenIDEA token baseline: fe3e647abb804cffbfff6bd8de42e01762d6de40 (0.1.54)
+- OpenIDEA product baseline: cc5d9d95e4f97a033c97b4a4753047db3b3d1a73 (0.1.54)
+- Zed integration patch: experiments/zed-poc/patches/zed-rustidea.patch
 - recreate the ignored Zed checkout with ./fetch-zed.sh (a copy is included)
 
 The app uses GPUI and Zed's native editor. It contains no WebView, WebKit,
@@ -114,7 +115,7 @@ RustIdea source: https://github.com/misswell/RustIdea
 RustIdea revision: $source_revision
 Zed source: https://github.com/zed-industries/zed
 Zed revision: $zed_revision
-OpenIDEA baseline: fe3e647abb804cffbfff6bd8de42e01762d6de40
+OpenIDEA baseline: cc5d9d95e4f97a033c97b4a4753047db3b3d1a73
 OpenIDEA source: https://github.com/l0ng-ai/openidea
 TEXT
 

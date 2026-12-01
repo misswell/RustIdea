@@ -19,11 +19,21 @@ on:
       - "tests/visual/**"
       - "tests/visual-baselines/**"
       - "crates/rustidea-design/**"
-      - "experiments/zed-poc/crates/workbench/**"
+      - "experiments/zed-poc/**"
+      - "third_party/zed/crates/vim/**"
+      - "tools/openidea-icons/**"
+      - "tools/openidea-fonts/**"
+      - ".github/workflows/native-visual.yml"
   pull_request:
     paths:
       - "tests/visual/**"
       - "tests/visual-baselines/**"
+      - "crates/rustidea-design/**"
+      - "experiments/zed-poc/**"
+      - "third_party/zed/crates/vim/**"
+      - "tools/openidea-icons/**"
+      - "tools/openidea-fonts/**"
+      - ".github/workflows/native-visual.yml"
 
 permissions:
   contents: read
@@ -65,11 +75,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Verify the reference application is installed
-        run: |
-          test -d "/Applications/OpenIDEA.app" || {
-            echo "Install the pinned OpenIDEA build before running this gate." >&2
-            exit 1
-          }
+        run: tests/visual/verify-openidea-app.sh
 
       - name: Build the native workbench
         run: PROFILE=release scripts/build-native.sh

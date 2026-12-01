@@ -59,7 +59,7 @@ The tree-sitter resolution is deliberate, not an accidental duplicate:
 - The OpenIdea backend uses tree-sitter 0.25.
 - Both declare `links = "tree-sitter"`, so two versions cannot link into one
   binary.
-- `experiments/zed-poc/patches/zed-tree-sitter-0.25.patch` adapts the Zed
+- `experiments/zed-poc/patches/zed-rustidea.patch` adapts the Zed
   call sites to 0.25.10 and exposes the completion-menu entry needed by the
   host.
 - The trade-off is that the newest Zed tree-sitter query APIs are unavailable

@@ -267,13 +267,13 @@ pub enum ToolWindowViewMode {
 }
 
 /// A user placement override, created by dragging a stripe button or Move To.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ToolWindowPlacement {
     pub anchor: ToolWindowAnchor,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub split: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub order: Option<i32>,
+    pub order: Option<f32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -644,21 +644,21 @@ impl LayoutState {
             let a_order = registry
                 .tool_windows
                 .get(a)
-                .map(|w| self.placed(w).order.unwrap_or(100))
-                .unwrap_or(100);
+                .map(|w| self.placed(w).order.unwrap_or(100.0))
+                .unwrap_or(100.0);
             let b_order = registry
                 .tool_windows
                 .get(b)
-                .map(|w| self.placed(w).order.unwrap_or(100))
-                .unwrap_or(100);
-            a_order.cmp(&b_order).then_with(|| a.cmp(b))
+                .map(|w| self.placed(w).order.unwrap_or(100.0))
+                .unwrap_or(100.0);
+            a_order.total_cmp(&b_order).then_with(|| a.cmp(b))
         });
         let insert_at = before
             .and_then(|before| members.iter().position(|member| member == before))
             .unwrap_or(members.len());
         members.insert(insert_at, id.to_owned());
         for (index, member) in members.iter().enumerate() {
-            let order = (index as i32 + 1) * 10;
+            let order = (index as f32 + 1.) * 10.;
             if member == id {
                 self.placements.insert(
                     member.clone(),
@@ -948,12 +948,15 @@ mod tests {
     fn snapshots_drop_session_windows_but_keep_layout_choices() {
         let registry = openidea_tool_windows();
         let mut layout = LayoutState::default();
-        layout.show(&registry, "terminal", true);
+        layout.show(&registry, "run", true);
         layout.set_size(ToolWindowAnchor::Bottom, 420);
         let snapshot = layout.snapshot_filtered(&registry);
         assert_eq!(snapshot.visible.bottom, None);
         assert_eq!(snapshot.visible.left.as_deref(), Some("project"));
         assert_eq!(snapshot.sizes.bottom, 420);
+        layout.show(&registry, "terminal", true);
+        let snapshot = layout.snapshot_filtered(&registry);
+        assert_eq!(snapshot.visible.bottom.as_deref(), Some("terminal"));
     }
 
     #[test]

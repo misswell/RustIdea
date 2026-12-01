@@ -144,6 +144,19 @@ impl TokenSet {
             )
         })
     }
+
+    /// A percentage token as a 0..1 fraction (`--file-tint-strength`).
+    pub fn require_fraction(&self, name: &str) -> f32 {
+        let raw = self.require(name).trim();
+        let percent = raw
+            .strip_suffix('%')
+            .unwrap_or_else(|| panic!("OpenIDEA token {name} = {raw:?} is not a percentage"));
+        let value: f32 = percent
+            .trim()
+            .parse()
+            .unwrap_or_else(|_| panic!("OpenIDEA token {name} = {raw:?} is not a percentage"));
+        value / 100.0
+    }
 }
 
 fn parse_px(raw: &str) -> Option<f32> {

@@ -1,7 +1,7 @@
 # Visual baselines
 
 `openidea/` holds screenshots of the pinned OpenIDEA build
-(`fe3e647abb804cffbfff6bd8de42e01762d6de40`, v0.1.54). They are the product
+(`cc5d9d95e4f97a033c97b4a4753047db3b3d1a73`, v0.1.54). They are the product
 spec for RustIdea's native renderer: layout, spacing, colour and control shapes
 are compared against these images, not against an idea of how IDEA should look.
 
@@ -10,8 +10,9 @@ the file, the window geometry, and any masks. `rustidea/` receives the matching
 capture of the native app; `run-visual-regression.sh` compares the pair.
 
 A scenario is only `captured-reference` when the intended state is visible in
-the image. Missing or wrong captures are `pending-capture` and the file is not
-committed — the runner treats absent files as `SKIP`, never as a pass.
+the image. A committed reference without a matching RustIdea capture and a
+provenance JSON file is a gate failure. Missing evidence is never `SKIP` and
+never counts as a pass.
 
 ## Capture procedure
 
@@ -121,6 +122,7 @@ tests/visual/run-visual-regression.sh
 ```
 
 writes `openidea.png`, `rustidea.png`, `diff.png` and `metrics.json` per scenario
-(MAE/RMSE, ffmpeg SSIM, target SSIM >= 0.98) and skips scenarios without a
-native capture. SSIM is auxiliary: the acceptance rule is <= 2 logical pixels of
+(MAE/RMSE, ffmpeg SSIM, target SSIM >= 0.98). Any missing OpenIDEA reference,
+native capture or provenance file fails the gate, and `0/N` executed scenarios
+also fails. SSIM is auxiliary: the acceptance rule is <= 2 logical pixels of
 container/control deviation, checked visually on the pair.

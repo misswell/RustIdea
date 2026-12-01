@@ -67,6 +67,7 @@ pub struct Lines {
     pub strong: Color,
     pub window: Color,
     pub tab_selected: Color,
+    pub tab_selected_inactive: Color,
     pub editor_tabs: Color,
     pub focus_ring: Color,
     pub indent_guide: Color,
@@ -193,6 +194,20 @@ pub struct TerminalColors {
     pub bright_white: Color,
 }
 
+/// File Colors scopes (Settings › Appearance & Behavior › File Colors).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FileColors {
+    pub blue: Color,
+    pub green: Color,
+    pub orange: Color,
+    pub rose: Color,
+    pub violet: Color,
+    pub yellow: Color,
+    pub gray: Color,
+    /// `--file-tint-strength`, as a 0..1 alpha for a full-width row or tab band.
+    pub tint_strength: f32,
+}
+
 /// The complete semantic theme consumed by the workbench and the editor
 /// adapter. It is copied into entities so painting never needs a global lookup.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -208,6 +223,7 @@ pub struct Semantics {
     pub editor: Editor,
     pub syntax: Syntax,
     pub terminal: TerminalColors,
+    pub file_colors: FileColors,
     pub metrics: Metrics,
 }
 
@@ -275,6 +291,7 @@ impl Semantics {
                 strong: c("--border-strong"),
                 window: c("--border-window"),
                 tab_selected: c("--border-tab-selected"),
+                tab_selected_inactive: c("--border-tab-selected-inactive"),
                 editor_tabs: c("--border-editor-tabs"),
                 focus_ring: c("--focus-ring"),
                 indent_guide: c("--border-indent-guide"),
@@ -388,6 +405,16 @@ impl Semantics {
                 bright_magenta: c("--terminal-ansi-bright-magenta"),
                 bright_cyan: c("--terminal-ansi-bright-cyan"),
                 bright_white: c("--terminal-ansi-bright-white"),
+            },
+            file_colors: FileColors {
+                blue: c("--file-color-blue"),
+                green: c("--file-color-green"),
+                orange: c("--file-color-orange"),
+                rose: c("--file-color-rose"),
+                violet: c("--file-color-violet"),
+                yellow: c("--file-color-yellow"),
+                gray: c("--file-color-gray"),
+                tint_strength: tokens.require_fraction("--file-tint-strength"),
             },
             metrics: Metrics::from_tokens(&tokens),
         }

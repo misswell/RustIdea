@@ -6,6 +6,14 @@ use ide_vfs::{EntryKind, FileEntry};
 
 const PAGE_SIZE: usize = 2_000;
 
+/// VCS metadata and macOS Finder state are never project files in IDEA's view.
+fn visible_entry(entry: &FileEntry) -> bool {
+    !matches!(
+        entry.name.as_str(),
+        ".git" | ".svn" | ".hg" | ".DS_Store" | "CVS"
+    )
+}
+
 /// One flattened, visible project-tree row. The model below materializes this
 /// list only from cached directory listings, so expanding a previously loaded
 /// directory never touches the filesystem.
@@ -63,6 +71,79 @@ impl ProjectTree {
 
     pub fn nodes(&self) -> Arc<Vec<ProjectNode>> {
         self.nodes.clone()
+    }
+
+    pub fn root_expanded(&self) -> bool {
+        self.expanded.contains(&self.root)
+    }
+
+    pub fn toggle_root(&mut self) -> Toggle {
+        if self.expanded.remove(&self.root) {
+            self.rebuild();
+            Toggle::Rebuilt
+        } else {
+            self.expanded.insert(self.root.clone());
+            self.rebuild();
+            if self.entries.contains_key(&self.root) || self.loading.contains(&self.root) {
+                Toggle::Rebuilt
+            } else {
+                Toggle::LoadDirectory(self.root.clone())
+            }
+        }
+    }
+
+    pub fn has_listing(&self, dir: &Path) -> bool {
+        self.entries.contains_key(dir)
+    }
+
+    /// The directory an IDEA "compact folder chain" would fold into this row,
+    /// when every cached intermediate folder holds exactly one visible child.
+    pub fn compact_end(&self, start: &Path) -> Option<(PathBuf, Vec<String>)> {
+        let mut end = start.to_path_buf();
+        let mut names = Vec::new();
+        for _ in 0..64 {
+            let Some(entries) = self.entries.get(&end) else {
+                break;
+            };
+            let visible = entries
+                .iter()
+                .filter(|entry| visible_entry(entry))
+                .collect::<Vec<_>>();
+            if visible.len() != 1 {
+                break;
+            }
+            let only = visible[0];
+            if !matches!(only.kind, EntryKind::Dir) {
+                break;
+            }
+            let next = only.path.0.clone();
+            if next == end || !self.entries.contains_key(&next) {
+                break;
+            }
+            end = next;
+            names.push(only.name.clone());
+        }
+        if names.is_empty() {
+            None
+        } else {
+            Some((end, names))
+        }
+    }
+
+    /// Mirrors OpenIDEA's `Compact Middle Packages` read: after a directory
+    /// listing arrives, read the only child folder one level down so its label
+    /// can be folded even while the row stays collapsed.
+    pub fn compact_prefetch(&self, dir: &Path) -> Option<PathBuf> {
+        let entries = self.entries.get(dir)?;
+        let visible = entries
+            .iter()
+            .filter(|entry| visible_entry(entry))
+            .collect::<Vec<_>>();
+        if visible.len() != 1 || !matches!(visible[0].kind, EntryKind::Dir) {
+            return None;
+        }
+        let child = visible[0].path.0.clone();
+        (!self.entries.contains_key(&child)).then_some(child)
     }
 
     pub fn error(&self) -> Option<&str> {
@@ -291,23 +372,36 @@ impl ProjectTree {
             .unwrap_or(PAGE_SIZE)
             .min(entries.len());
         for entry in entries.iter().take(limit) {
+            if !visible_entry(entry) {
+                continue;
+            }
             let path = entry.path.0.clone();
             let is_directory = matches!(entry.kind, EntryKind::Dir)
                 || matches!(entry.target_kind, Some(EntryKind::Dir));
             let symlink = matches!(entry.kind, EntryKind::Symlink);
+            let compact = if is_directory && !symlink {
+                self.compact_end(&path)
+            } else {
+                None
+            };
+            let (display_path, display_name) = match compact {
+                Some((end, names)) => (end, format!("{}/{}", entry.name, names.join("/"))),
+                None => (path.clone(), entry.name.clone()),
+            };
+            let expanded = is_directory && self.expanded.contains(&display_path);
             nodes.push(ProjectNode {
-                path: path.clone(),
-                name: entry.name.clone(),
+                path: display_path.clone(),
+                name: display_name,
                 depth,
                 is_directory,
-                expanded: is_directory && self.expanded.contains(&path),
+                expanded,
                 ignored: entry.ignored,
                 excluded: entry.excluded,
                 more: false,
                 symlink,
             });
-            if is_directory && !symlink && self.expanded.contains(&path) {
-                self.visit(&path, depth + 1, nodes);
+            if expanded && !symlink {
+                self.visit(&display_path, depth + 1, nodes);
             }
         }
         if entries.len() > limit {
@@ -359,6 +453,44 @@ mod tests {
             vec![entry("/project/src/main.rs", "main.rs", EntryKind::File)],
         );
         tree
+    }
+
+    #[test]
+    fn cached_single_child_chains_compact_like_openidea() {
+        let root = PathBuf::from("/project");
+        let mut tree = ProjectTree::new(root.clone());
+        tree.apply_directory(
+            root.clone(),
+            vec![entry("/project/.thinkrail", ".thinkrail", EntryKind::Dir)],
+        );
+        tree.apply_directory(
+            PathBuf::from("/project/.thinkrail"),
+            vec![entry(
+                "/project/.thinkrail/context",
+                "context",
+                EntryKind::Dir,
+            )],
+        );
+        tree.apply_directory(
+            PathBuf::from("/project/.thinkrail/context"),
+            vec![
+                entry("/project/.thinkrail/context/a.md", "a.md", EntryKind::File),
+                entry("/project/.thinkrail/context/b.md", "b.md", EntryKind::File),
+            ],
+        );
+        assert_eq!(
+            tree.compact_end(Path::new("/project/.thinkrail")),
+            Some((
+                PathBuf::from("/project/.thinkrail/context"),
+                vec!["context".to_string()]
+            ))
+        );
+        let labels = tree
+            .nodes()
+            .iter()
+            .map(|node| node.name.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(labels, [".thinkrail/context"]);
     }
 
     #[test]

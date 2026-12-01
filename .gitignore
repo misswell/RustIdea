@@ -3,6 +3,8 @@
 /experiments/zed-poc/target
 /.DS_Store
 **/.DS_Store
+**/__pycache__/
+*.pyc
 *.log
 .idea/
 .vscode/

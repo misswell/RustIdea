@@ -1,0 +1,294 @@
+{
+  "source_commit": "cc5d9d95e4f97a033c97b4a4753047db3b3d1a73",
+  "toolWindows": [
+    {
+      "id": "notifications",
+      "title": "Notifications",
+      "icon": "bell",
+      "anchor": "right",
+      "order": 0
+    },
+    {
+      "id": "documentation",
+      "title": "Documentation",
+      "icon": "info",
+      "anchor": "right",
+      "secondary": true,
+      "stripe": "onUse",
+      "order": 90
+    },
+    {
+      "id": "project",
+      "title": "Project",
+      "icon": "toolwindow-project",
+      "anchor": "left",
+      "order": 0
+    },
+    {
+      "id": "structure",
+      "title": "Structure",
+      "icon": "toolwindow-structure",
+      "anchor": "left",
+      "secondary": true,
+      "order": 20,
+      "plainTitle": true
+    },
+    {
+      "id": "bookmarks",
+      "title": "Bookmarks",
+      "icon": "toolwindow-bookmarks",
+      "anchor": "left",
+      "secondary": true,
+      "order": 30,
+      "stripe": "onUse"
+    },
+    {
+      "id": "find",
+      "title": "Find",
+      "icon": "toolwindow-find",
+      "anchor": "bottom",
+      "stripe": "onUse",
+      "sessionContent": true,
+      "order": 5
+    },
+    {
+      "id": "problems",
+      "title": "Problems",
+      "icon": "toolwindow-problems",
+      "anchor": "bottom",
+      "order": 30
+    },
+    {
+      "id": "usages",
+      "title": "Find Usages",
+      "icon": "toolwindow-usages",
+      "anchor": "bottom",
+      "stripe": "onUse",
+      "sessionContent": true,
+      "order": 35
+    },
+    {
+      "id": "hierarchy",
+      "title": "Hierarchy",
+      "icon": "toolwindow-hierarchy",
+      "anchor": "right",
+      "stripe": "onUse",
+      "order": 40
+    },
+    {
+      "id": "commit",
+      "title": "Commit",
+      "icon": "toolwindow-commit",
+      "anchor": "left",
+      "order": 1,
+      "tabsReplaceTitle": true
+    },
+    {
+      "id": "git",
+      "title": "Git",
+      "icon": "toolwindow-git",
+      "anchor": "bottom",
+      "order": 5
+    },
+    {
+      "id": "terminal",
+      "title": "Terminal",
+      "icon": "toolwindow-terminal",
+      "anchor": "bottom",
+      "order": 10,
+      "plainTitle": true,
+      "headerMenu": [
+        {
+          "kind": "action",
+          "action": "terminal.splitRight"
+        },
+        {
+          "kind": "action",
+          "action": "terminal.splitDown"
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "action",
+          "action": "file.settings",
+          "arg": "tools.terminal",
+          "label": "Settings",
+          "icon": "settings"
+        }
+      ],
+      "onStripeDrop": {}
+    },
+    {
+      "id": "run",
+      "title": "Run",
+      "icon": "toolwindow-run",
+      "anchor": "bottom",
+      "stripe": "onUse",
+      "sessionContent": true,
+      "order": 5
+    },
+    {
+      "id": "nuget",
+      "title": "NuGet Packages",
+      "icon": "library",
+      "anchor": "bottom",
+      "stripe": "onUse",
+      "order": 29
+    },
+    {
+      "id": "debug",
+      "title": "Debug",
+      "icon": "toolwindow-debug",
+      "anchor": "bottom",
+      "stripe": "onUse",
+      "sessionContent": true,
+      "order": 20
+    },
+    {
+      "id": "coverage",
+      "title": "Coverage",
+      "icon": "toolwindow-coverage",
+      "anchor": "right",
+      "stripe": "onUse",
+      "order": 30
+    },
+    {
+      "id": "profiler",
+      "title": "Profiler",
+      "icon": "toolwindow-profiler",
+      "anchor": "bottom",
+      "stripe": "onUse",
+      "order": 25
+    },
+    {
+      "id": "logcat",
+      "title": "Logcat",
+      "icon": "toolwindow-logcat",
+      "anchor": "bottom",
+      "stripe": "onUse",
+      "order": 26,
+      "requiresProject": false
+    },
+    {
+      "id": "build",
+      "title": "Build",
+      "icon": "toolwindow-build",
+      "anchor": "bottom",
+      "stripe": "onUse",
+      "order": 6
+    },
+    {
+      "id": "todo",
+      "title": "TODO",
+      "icon": "toolwindow-todo",
+      "anchor": "bottom",
+      "order": 40,
+      "stripe": "onUse"
+    },
+    {
+      "id": "jupyterVariables",
+      "title": "Jupyter Variables",
+      "icon": "file-jupyter",
+      "anchor": "bottom",
+      "stripe": "onUse",
+      "order": 28
+    },
+    {
+      "id": "plots",
+      "title": "Plots",
+      "icon": "image",
+      "anchor": "right",
+      "stripe": "onUse",
+      "sessionContent": true
+    },
+    {
+      "id": "pythonConsole",
+      "title": "Python Console",
+      "icon": "file-python",
+      "anchor": "bottom",
+      "stripe": "onUse",
+      "order": 27
+    },
+    {
+      "id": "pythonPackages",
+      "title": "Python Packages",
+      "icon": "package",
+      "anchor": "bottom",
+      "stripe": "onUse",
+      "order": 28
+    },
+    {
+      "id": "inspection",
+      "title": "Inspection Results",
+      "icon": "toolwindow-inspection",
+      "anchor": "bottom",
+      "stripe": "onUse",
+      "order": 36
+    },
+    {
+      "id": "duplicates",
+      "title": "Duplicates",
+      "icon": "toolwindow-duplicates",
+      "anchor": "bottom",
+      "stripe": "onUse",
+      "order": 37
+    },
+    {
+      "id": "services",
+      "title": "Services",
+      "icon": "toolwindow-services",
+      "anchor": "bottom",
+      "order": 8,
+      "stripe": "onUse"
+    },
+    {
+      "id": "pullRequests",
+      "title": "Pull Requests",
+      "icon": "toolwindow-pull-requests",
+      "anchor": "left",
+      "order": 2,
+      "stripe": "onUse"
+    },
+    {
+      "id": "database",
+      "title": "Database",
+      "icon": "toolwindow-database",
+      "anchor": "right",
+      "order": 20,
+      "stripe": "onUse"
+    },
+    {
+      "id": "graphql",
+      "title": "GraphQL",
+      "icon": "toolwindow-graphql",
+      "anchor": "bottom",
+      "order": 4,
+      "stripe": "onUse"
+    },
+    {
+      "id": "remoteHost",
+      "title": "Remote Host",
+      "icon": "web",
+      "anchor": "right",
+      "order": 30,
+      "requiresProject": true,
+      "stripe": "onUse"
+    },
+    {
+      "id": "agents",
+      "title": "Agents",
+      "icon": "toolwindow-agents",
+      "anchor": "right",
+      "order": 0.5,
+      "plainTitle": true
+    },
+    {
+      "id": "maven",
+      "title": "Maven",
+      "icon": "toolwindow-maven",
+      "anchor": "right",
+      "order": 10
+    }
+  ]
+}

@@ -45,6 +45,11 @@ fn ink(color: Color) -> Hsla {
     hsla(h, s, l, a)
 }
 
+fn tint(color: Color, strength: f32) -> Hsla {
+    let (h, s, l, _) = color.to_hsla();
+    hsla(h, s, l, strength)
+}
+
 /// Syntax colours from the OpenIDEA editor scheme. Kept `Copy` because the
 /// existing render functions copy the theme once per frame.
 #[derive(Clone, Copy, Debug)]
@@ -87,6 +92,7 @@ pub struct Theme {
     pub border: Hsla,
     pub text: Hsla,
     pub muted: Hsla,
+    pub inlay: Hsla,
     pub faint: Hsla,
     pub accent: Hsla,
     pub accent_muted: Hsla,
@@ -95,6 +101,9 @@ pub struct Theme {
     pub gutter: Hsla,
     pub cursor: Hsla,
     pub tab_active: Hsla,
+    pub tab_active_inactive: Hsla,
+    pub tab_selected_border: Hsla,
+    pub tab_selected_border_inactive: Hsla,
     pub warning: Hsla,
     pub error: Hsla,
     /// Editor island background. `panel` is a tool-window island; the editor is
@@ -106,6 +115,9 @@ pub struct Theme {
     pub tab_hover: Hsla,
     pub tree_hover: Hsla,
     pub tree_selected: Hsla,
+    pub vcs_ignored: Hsla,
+    pub vcs_ignored_tint: Hsla,
+    pub file_test_tint: Hsla,
     pub statusbar_text: Hsla,
     pub syntax: SyntaxTheme,
 }
@@ -117,10 +129,28 @@ impl Default for Theme {
 }
 
 impl Theme {
+    /// Composite an OpenIDEA file-colour tint over an opaque surface, as the
+    /// browser does for editor tabs (`color-mix` with `--file-tint-strength`).
+    pub fn tint_over(base: Hsla, tint: Hsla) -> Hsla {
+        let base = base.to_rgb();
+        let tint = tint.to_rgb();
+        let alpha = tint.a;
+        gpui::Hsla::from(gpui::Rgba {
+            r: tint.r * alpha + base.r * (1. - alpha),
+            g: tint.g * alpha + base.g * (1. - alpha),
+            b: tint.b * alpha + base.b * (1. - alpha),
+            a: 1.,
+        })
+    }
+
     pub fn for_mode(mode: ThemeMode) -> Self {
+        Self::for_tokens(mode, Contrast::Normal)
+    }
+
+    pub fn for_tokens(mode: ThemeMode, contrast: Contrast) -> Self {
         let semantics = Semantics::from_tokens(TokenSet::new(
             mode.design_mode(),
-            Contrast::Normal,
+            contrast,
             Density::Regular,
         ));
         Self::from_semantics(mode, &semantics)
@@ -164,6 +194,7 @@ impl Theme {
             border: ink(semantics.line.border),
             text: ink(semantics.text.fg),
             muted: ink(semantics.text.muted),
+            inlay: ink(semantics.editor.inlay_foreground),
             faint: ink(semantics.text.faint),
             accent: ink(semantics.status.accent),
             accent_muted: ink(semantics.status.accent_soft),
@@ -172,6 +203,9 @@ impl Theme {
             gutter: ink(semantics.editor.gutter_background),
             cursor: ink(semantics.editor.caret),
             tab_active: ink(semantics.surface.tab_selected),
+            tab_active_inactive: ink(semantics.surface.tab_selected_inactive),
+            tab_selected_border: ink(semantics.line.tab_selected),
+            tab_selected_border_inactive: ink(semantics.line.tab_selected_inactive),
             warning: ink(semantics.status.warning),
             error: ink(semantics.status.danger),
             editor_background: ink(semantics.editor.background),
@@ -181,6 +215,12 @@ impl Theme {
             tab_hover: ink(semantics.surface.tab_hover),
             tree_hover: ink(semantics.surface.tree_hover),
             tree_selected: ink(semantics.surface.tree_selected),
+            vcs_ignored: ink(semantics.vcs.ignored),
+            vcs_ignored_tint: tint(semantics.vcs.ignored, semantics.file_colors.tint_strength),
+            file_test_tint: tint(
+                semantics.file_colors.green,
+                semantics.file_colors.tint_strength,
+            ),
             statusbar_text: ink(semantics.text.muted),
             syntax,
         }

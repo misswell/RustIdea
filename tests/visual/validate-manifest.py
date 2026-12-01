@@ -61,6 +61,12 @@ def validate() -> None:
     reference = manifest.get("reference", {})
     if reference.get("source_commit") != environment["openidea"]["source_commit"]:
         raise Failure("manifest and environment disagree on the OpenIDEA commit")
+    if reference.get("reference_files_commit") != reference.get("source_commit"):
+        raise Failure(
+            "reference images were captured at "
+            f"{reference.get('reference_files_commit')!r}, but the pinned source is "
+            f"{reference.get('source_commit')!r}; recapture every scenario"
+        )
 
     scenarios = manifest.get("scenarios", [])
     if not scenarios:
@@ -93,6 +99,8 @@ def validate() -> None:
         for mask in masks:
             if set(mask) != {"x", "y", "width", "height"}:
                 raise Failure(f"{scenario_id}: mask must have x/y/width/height, got {mask!r}")
+        if masks and not scenario.get("mask_reason"):
+            raise Failure(f"{scenario_id}: masked pixels need a written mask_reason")
 
         image = scenario.get("openidea")
         if scenario["status"] == "pending-capture":
@@ -126,6 +134,32 @@ def validate() -> None:
                 "a copied capture is not a baseline"
             )
         seen_hashes[image_hash] = scenario_id
+
+        rustidea = scenario.get("rustidea", f"rustidea/{scenario_id}.png")
+        rustidea_path = BASELINES / rustidea
+        if not rustidea_path.exists():
+            raise Failure(f"{scenario_id}: missing RustIdea capture {rustidea}")
+        rustidea_metadata = rustidea_path.with_suffix(".json")
+        if not rustidea_metadata.exists():
+            raise Failure(
+                f"{scenario_id}: missing RustIdea capture provenance "
+                f"{rustidea_metadata.relative_to(BASELINES)}"
+            )
+        metadata = json.loads(rustidea_metadata.read_text())
+        if metadata.get("scenario") != scenario_id:
+            raise Failure(
+                f"{scenario_id}: RustIdea provenance names {metadata.get('scenario')!r}"
+            )
+        if metadata.get("openidea_commit") != reference["source_commit"]:
+            raise Failure(
+                f"{scenario_id}: RustIdea capture used OpenIDEA "
+                f"{metadata.get('openidea_commit')!r}, expected "
+                f"{reference['source_commit']!r}"
+            )
+        if not metadata.get("rustidea_commit") or not metadata.get("captured_at"):
+            raise Failure(
+                f"{scenario_id}: RustIdea provenance lacks a commit or capture time"
+            )
         captured += 1
 
     pending = len(scenarios) - captured

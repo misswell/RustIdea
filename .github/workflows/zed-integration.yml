@@ -43,7 +43,7 @@ jobs:
           workspaces: experiments/zed-poc
           cache-on-failure: true
 
-      - name: Fetch pinned Zed and apply tree-sitter patch
+      - name: Fetch pinned Zed and apply the RustIdea integration patch
         run: scripts/fetch-zed.sh
 
       - name: Install native workbench Clippy component

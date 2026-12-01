@@ -25,10 +25,11 @@ Design tokens are generated from the pinned OpenIDEA `tokens.css` by
 `tools/openidea-tokens/generate.py`; the renderer does not keep a hand-tuned
 theme. Real reference screenshots live under `tests/visual-baselines/`.
 
-This is not yet complete OpenIDEA parity. The current workbench still contains
-the experiment shell and must be replaced by the Islands workbench; the parity
-ledger records every unresolved gap rather than declaring success from a
-compile.
+The native Islands workbench now renders the OpenIDEA title bar, tool-window
+stripes, editor tabs, Project/Maven/Terminal islands, Welcome screen and status
+bar from generated OpenIDEA tokens. This is still a pre-release: the parity
+ledger records every unresolved product, action and visual gap rather than
+declaring success from a compile or a headless render.
 
 ## Build and run
 

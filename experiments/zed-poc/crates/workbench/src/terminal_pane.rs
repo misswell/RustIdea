@@ -17,10 +17,11 @@ use util::paths::PathStyle;
 use crate::host::NativeHost;
 use crate::theme::Theme;
 
-pub const CELL_WIDTH: f32 = 7.25;
+pub const CELL_WIDTH: f32 = 7.8;
 pub const LINE_HEIGHT: f32 = 16.0;
 pub const COLUMNS: usize = 120;
 pub const ROWS: usize = 30;
+const CONTENT_LEFT: f32 = 7.5;
 
 pub struct TerminalPane {
     host: Arc<NativeHost>,
@@ -48,7 +49,7 @@ impl TerminalPane {
         let window_id = window.window_handle().window_id().as_u64();
         let terminal = cx.new(|cx| {
             TerminalBuilder::new_display_only_with_bounds(
-                terminal::terminal_settings::CursorShape::Block,
+                terminal::terminal_settings::CursorShape::Bar,
                 AlternateScroll::On,
                 Some(4000),
                 window_id,
@@ -219,7 +220,7 @@ impl TerminalPane {
             }
             if run_style != Some(style) {
                 if let Some((foreground, background, bold, italic)) = run_style {
-                    let mut font = gpui::font("Menlo");
+                    let mut font = gpui::font("JetBrains Mono");
                     if bold {
                         font.weight = FontWeight::BOLD;
                     }
@@ -240,7 +241,7 @@ impl TerminalPane {
             }
         }
         if let Some((foreground, background, bold, italic)) = run_style {
-            let mut font = gpui::font("Menlo");
+            let mut font = gpui::font("JetBrains Mono");
             if bold {
                 font.weight = FontWeight::BOLD;
             }
@@ -420,8 +421,8 @@ impl EntityInputHandler for TerminalPane {
         let column = content.cursor.point.column as f32;
         Some(Bounds::new(
             point(
-                element_bounds.left() + px(4.0 + column * CELL_WIDTH),
-                element_bounds.top() + px(28.0 + line * LINE_HEIGHT),
+                element_bounds.left() + px(CONTENT_LEFT + column * CELL_WIDTH),
+                element_bounds.top() + px(4.0 + line * LINE_HEIGHT),
             ),
             size(px(2.), px(LINE_HEIGHT)),
         ))
@@ -520,14 +521,15 @@ impl Render for TerminalPane {
         }
 
         let cursor = content.cursor.point;
-        let cursor_visible = content.mode.contains(Modes::SHOW_CURSOR)
+        let cursor_visible = self.focus_handle.is_focused(window)
+            && content.mode.contains(Modes::SHOW_CURSOR)
             && cursor.line >= 0
             && cursor.line < content.screen_lines as i32;
         let cursor_element = if cursor_visible {
             let x = cursor.column as f32 * CELL_WIDTH;
             let y = cursor.line as f32 * LINE_HEIGHT;
             let mut color = self.theme.cursor;
-            color.a = 0.45;
+            color.a = 0.8;
             let shape = match content.cursor.shape {
                 CursorShape::Underline => div()
                     .absolute()
@@ -557,8 +559,6 @@ impl Render for TerminalPane {
             div().into_any_element()
         };
 
-        let title = self.title.clone();
-        let pid = self.pid;
         let focus_handle = self.focus_handle.clone();
         let pane = cx.entity();
         div()
@@ -566,7 +566,7 @@ impl Render for TerminalPane {
             .size_full()
             .flex()
             .flex_col()
-            .bg(self.theme.window)
+            .bg(self.theme.panel)
             .text_color(self.theme.text)
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
@@ -579,33 +579,21 @@ impl Render for TerminalPane {
             )
             .child(
                 div()
-                    .h(px(24.))
-                    .flex_none()
-                    .px_2()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .text_size(px(10.5))
-                    .text_color(self.theme.muted)
-                    .child(title)
-                    .when_some(pid, |row, pid| row.child(format!("pid {pid}")))
-                    .child(div().flex_1())
-                    .child(format!("{COLUMNS}x{ROWS}")),
-            )
-            .child(
-                div()
                     .id("terminal-scroll")
                     .flex_1()
                     .min_h(px(0.))
                     .overflow_scroll()
-                    .bg(self.theme.window)
+                    .bg(self.theme.panel)
                     .child(
                         div()
                             .relative()
                             .w(px(CELL_WIDTH * COLUMNS as f32))
                             .h(px(LINE_HEIGHT * ROWS as f32))
-                            .p(px(4.))
-                            .text_size(px(12.))
+                            .pt(px(4.))
+                            .pb(px(4.))
+                            .pl(px(CONTENT_LEFT))
+                            .pr(px(4.))
+                            .text_size(px(13.))
                             .children(rows)
                             .child(cursor_element),
                     ),

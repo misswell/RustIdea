@@ -11,7 +11,7 @@ workbench. It records what exists, what runs, and what is still missing.
 | RustIdea `origin/main` | `34f59cdfc5b3e6af9f28d0c9dce1c8eee9718386` | requested review baseline |
 | OpenIDEA source | `cc5d9d95e4f97a033c97b4a4753047db3b3d1a73` | `v0.1.53-325-gcc5d9d95e`, 2026-11-28 05:55 |
 | OpenIDEA installed app | 0.1.54, built 2026-11-27 | older than the pinned commit; must not be used as the new visual baseline |
-| Zed | `2664a0aa1eae5dabf8f8273c03f88d53061ca7dc` | `third_party/zed`, shallow checkout + `experiments/zed-poc/patches/zed-tree-sitter-0.25.patch` |
+| Zed | `2664a0aa1eae5dabf8f8273c03f88d53061ca7dc` | `third_party/zed`, shallow checkout + `experiments/zed-poc/patches/zed-rustidea.patch` |
 
 The OpenIDEA source worktree at `/Users/guofeng/Code/solo/openidea` is on
 `048b87e4aea38924e2adf5f5f8ca4806640cb401` with only untracked `artifacts/`.

@@ -19,6 +19,6 @@ pub use semantic::Semantics;
 pub use tokens::{Contrast, Density, Mode, TokenSet};
 
 /// The OpenIDEA commit whose tokens are vendored in `third_party/openidea`.
-pub const OPENIDEA_BASELINE_COMMIT: &str = "fe3e647abb804cffbfff6bd8de42e01762d6de40";
+pub const OPENIDEA_BASELINE_COMMIT: &str = "cc5d9d95e4f97a033c97b4a4753047db3b3d1a73";
 /// The OpenIDEA release version at that commit.
 pub const OPENIDEA_BASELINE_VERSION: &str = "0.1.54";

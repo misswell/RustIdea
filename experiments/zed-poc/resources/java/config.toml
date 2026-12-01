@@ -7,6 +7,7 @@ documentation_comment = { start = "/**", prefix = "* ", end = "*/", tab_size = 1
 autoclose_before = ";:.,=}])>"
 word_characters = ["$"]
 tab_size = 4
+soft_wrap = "none"
 
 brackets = [
     { start = "{", end = "}", close = true, newline = true },

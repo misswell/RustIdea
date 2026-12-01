@@ -3,17 +3,30 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use editor::{Editor, HighlightKey};
-use gpui::{
-    ClickEvent, Context, Entity, Focusable as _, SharedString, Subscription,
-    UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
+use ::theme::{GlobalTheme, ThemeRegistry};
+use ::ui::{ScrollAxes, ScrollableHandle as _, ScrollbarStyle, Scrollbars, WithScrollbar};
+use chrono::TimeZone as _;
+use editor::actions::{
+    DeleteLine, DuplicateLineDown, FoldAll, MoveLineDown, MoveLineUp, ToggleBlockComments,
+    ToggleComments, ToggleFold, UnfoldAll,
 };
-use ide_core::{DocId, IdeEvent, OutlineItem, Severity};
+use editor::display_map::{BlockPlacement, BlockProperties, BlockStyle, CustomBlockId};
+use editor::{Editor, HighlightKey, SelectionEffects, ToPoint as _};
+use gpui::{
+    ClickEvent, ClipboardItem, Context, Entity, Focusable as _, ListHorizontalSizingBehavior,
+    MouseButton, ScrollHandle, SharedString, Subscription, UniformListScrollHandle, Window, div,
+    prelude::*, px, uniform_list,
+};
+use ide_core::{DocId, IdeEvent, OutlineItem, Severity, SymbolKind};
 use language::{
     Buffer, BufferEvent, Diagnostic, DiagnosticEntry, DiagnosticMessage, DiagnosticSet,
 };
 use lsp::LanguageServerId;
-use rustidea_design::Metrics;
+use rustidea_design::workbench::{
+    Contributions, LayoutSnapshot, LayoutState, ToolWindowAnchor, ToolWindowContribution,
+    openidea_tool_windows,
+};
+use rustidea_design::{Contrast, Metrics};
 use text::Point as TextPoint;
 
 use crate::bridge::{DiskStamp, ZedDocument, is_buffer_edited};
@@ -54,6 +67,103 @@ fn coverage_uncovered_color(_: &gpui::App) -> gpui::Hsla {
 
 fn bookmark_gutter_color(_: &gpui::App) -> gpui::Hsla {
     gpui::hsla(0.58, 0.78, 0.58, 0.8)
+}
+
+const PROJECT_COLOR_SLOTS: [(u32, u32); 9] = [
+    (0xe0_88_55, 0xe9_80_6f),
+    (0xb0_8b_14, 0xbb_7f_19),
+    (0xa1_a3_59, 0x87_aa_59),
+    (0x3b_92_b8, 0x61_83_ec),
+    (0x35_74_f0, 0x7a_64_f0),
+    (0xc8_4d_8f, 0xa9_56_cf),
+    (0x95_5a_e0, 0xa8_4d_e0),
+    (0x24_a3_94, 0x27_9c_cd),
+    (0x5f_ad_65, 0x3d_96_8b),
+];
+
+fn project_color_index(name: &str) -> usize {
+    let mut hash = 0_i32;
+    for byte in name.bytes() {
+        hash = hash.wrapping_mul(31).wrapping_add(i32::from(byte));
+    }
+    (hash.unsigned_abs() as usize % PROJECT_COLOR_SLOTS.len()) + 1
+}
+
+pub(crate) fn theme_for_openidea_settings(
+    settings: &ide_core::settings::Settings,
+    window: &Window,
+) -> Theme {
+    let requested = settings.appearance.theme.trim().to_ascii_lowercase();
+    let system_dark = matches!(
+        window.appearance(),
+        gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
+    );
+    let (mode, contrast) = match requested.as_str() {
+        "system" => (
+            if system_dark {
+                ThemeMode::Dark
+            } else {
+                ThemeMode::Light
+            },
+            Contrast::Normal,
+        ),
+        "light" => (ThemeMode::Light, Contrast::Normal),
+        "dark" => (ThemeMode::Dark, Contrast::Normal),
+        "dark-hc" => (ThemeMode::Dark, Contrast::High),
+        _ => {
+            // Plugins can ship their own theme tokens; this native renderer
+            // cannot consume plugin CSS yet, so use OpenIDEA's preferred
+            // built-in theme instead of Zed's theme.
+            let preferred = if system_dark {
+                &settings.appearance.preferred_dark_theme
+            } else {
+                &settings.appearance.preferred_light_theme
+            };
+            let preferred = preferred.trim().to_ascii_lowercase();
+            match preferred.as_str() {
+                "dark" => (ThemeMode::Dark, Contrast::Normal),
+                "dark-hc" => (ThemeMode::Dark, Contrast::High),
+                _ => (ThemeMode::Light, Contrast::Normal),
+            }
+        }
+    };
+    Theme::for_tokens(mode, contrast)
+}
+
+pub(crate) fn project_initials(name: &str) -> String {
+    let text = name.trim();
+    let words: Vec<&str> = text
+        .split(|ch: char| {
+            ch.is_whitespace() || matches!(ch, '-' | '_' | '.' | ',' | '`' | '\'' | '"')
+        })
+        .filter(|word| !word.is_empty())
+        .collect();
+    if words.len() >= 2 {
+        return format!(
+            "{}{}",
+            words[0].chars().next().unwrap_or('?'),
+            words[words.len() - 1].chars().next().unwrap_or('?')
+        )
+        .to_uppercase();
+    }
+    let word = words.first().copied().unwrap_or(text);
+    let mut chars = word.chars();
+    let Some(first) = chars.next() else {
+        return "?".into();
+    };
+    let second = chars.find(|ch| ch.is_uppercase());
+    match second {
+        Some(second) => format!("{first}{second}").to_uppercase(),
+        None => first.to_uppercase().to_string(),
+    }
+}
+
+pub(crate) fn project_colors(name: &str) -> (gpui::Hsla, gpui::Hsla) {
+    let (start, end) = PROJECT_COLOR_SLOTS[project_color_index(name) - 1];
+    (
+        gpui::Hsla::from(gpui::rgb(start)),
+        gpui::Hsla::from(gpui::rgb(end)),
+    )
 }
 
 fn table_query(schema: &str, table: &str) -> String {
@@ -200,132 +310,457 @@ fn save_logcat_filter_history(path: &std::path::Path, history: &[String]) {
     }
 }
 
+/// Product surfaces OpenIDEA opens outside its registered tool-window system
+/// (settings, plugin management, popups and editor-hosted tools). They are kept
+/// separate from tool windows so registry IDs and `LayoutState` remain the only
+/// source of truth for docked content.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SidebarMode {
-    Project,
-    Search,
-    Todo,
-    Dependencies,
-    Coverage,
-    Bookmarks,
-    Git,
-    GitLog,
-    Services,
-    GitHub,
-    Heap,
-    Profiler,
-    Logcat,
-    Scratch,
-    Recent,
+enum AuxiliaryView {
     Analysis,
-    Outline,
-    Problems,
-    Database,
+    Heap,
     Http,
-    Remote,
-    Notebook,
     Mcp,
-    Agents,
+    Notebook,
     Plugins,
-    Tools,
+    Recent,
+    Scratch,
     Settings,
+    Tools,
 }
 
-impl SidebarMode {
+impl AuxiliaryView {
     fn title(self) -> &'static str {
         match self {
-            Self::Project => "Project",
-            Self::Search => "Search",
-            Self::Todo => "TODO",
-            Self::Dependencies => "Dependencies",
-            Self::Coverage => "Coverage",
-            Self::Bookmarks => "Bookmarks",
-            Self::Git => "Git",
-            Self::GitLog => "Git Log",
-            Self::Services => "Services",
-            Self::GitHub => "GitHub",
-            Self::Heap => "Heap",
-            Self::Profiler => "Profiler",
-            Self::Logcat => "Logcat",
-            Self::Scratch => "Scratch",
-            Self::Recent => "Recent Files",
             Self::Analysis => "Analysis",
-            Self::Outline => "Structure",
-            Self::Problems => "Problems",
-            Self::Database => "Database",
+            Self::Heap => "Heap",
             Self::Http => "HTTP Client",
-            Self::Remote => "Remote Host",
-            Self::Notebook => "Notebook",
             Self::Mcp => "MCP",
-            Self::Agents => "Agents",
+            Self::Notebook => "Notebook",
             Self::Plugins => "Plugins",
-            Self::Tools => "Tools",
+            Self::Recent => "Recent Files",
+            Self::Scratch => "Scratch",
             Self::Settings => "Settings",
-        }
-    }
-
-    fn icon(self) -> &'static str {
-        match self {
-            Self::Project => "project",
-            Self::Search => "search",
-            Self::Todo => "todo",
-            Self::Dependencies => "dependencies",
-            Self::Coverage => "coverage",
-            Self::Bookmarks => "bookmarks",
-            Self::Git => "git",
-            Self::GitLog => "gitlog",
-            Self::Services => "services",
-            Self::GitHub => "github",
-            Self::Heap => "heap",
-            Self::Profiler => "profiler",
-            Self::Logcat => "logcat",
-            Self::Scratch => "scratch",
-            Self::Recent => "recent",
-            Self::Analysis => "analysis",
-            Self::Outline => "outline",
-            Self::Problems => "problems",
-            Self::Database => "database",
-            Self::Http => "http",
-            Self::Remote => "remote",
-            Self::Notebook => "notebook",
-            Self::Mcp => "mcp",
-            Self::Agents => "agents",
-            Self::Plugins => "plugins",
-            Self::Tools => "tools",
-            Self::Settings => "settings",
+            Self::Tools => "Tools",
         }
     }
 }
 
-const SIDEBAR_MODES: &[SidebarMode] = &[
-    SidebarMode::Project,
-    SidebarMode::Search,
-    SidebarMode::Todo,
-    SidebarMode::Dependencies,
-    SidebarMode::Coverage,
-    SidebarMode::Bookmarks,
-    SidebarMode::Git,
-    SidebarMode::GitLog,
-    SidebarMode::Services,
-    SidebarMode::GitHub,
-    SidebarMode::Heap,
-    SidebarMode::Profiler,
-    SidebarMode::Logcat,
-    SidebarMode::Scratch,
-    SidebarMode::Recent,
-    SidebarMode::Analysis,
-    SidebarMode::Outline,
-    SidebarMode::Problems,
-    SidebarMode::Database,
-    SidebarMode::Http,
-    SidebarMode::Remote,
-    SidebarMode::Notebook,
-    SidebarMode::Mcp,
-    SidebarMode::Agents,
-    SidebarMode::Plugins,
-    SidebarMode::Tools,
-    SidebarMode::Settings,
-];
+fn content_for_tool_window(id: &str) -> Option<ToolWindowContent> {
+    match id {
+        "project" => Some(ToolWindowContent::Project),
+        "structure" => Some(ToolWindowContent::Structure),
+        "bookmarks" => Some(ToolWindowContent::Bookmarks),
+        "find" => Some(ToolWindowContent::Find),
+        "problems" => Some(ToolWindowContent::Problems),
+        "commit" => Some(ToolWindowContent::Commit),
+        "git" => Some(ToolWindowContent::Git),
+        "coverage" => Some(ToolWindowContent::Coverage),
+        "profiler" => Some(ToolWindowContent::Profiler),
+        "duplicates" => Some(ToolWindowContent::Duplicates),
+        "logcat" => Some(ToolWindowContent::Logcat),
+        "todo" => Some(ToolWindowContent::Todo),
+        "services" => Some(ToolWindowContent::Services),
+        "pullRequests" => Some(ToolWindowContent::PullRequests),
+        "database" => Some(ToolWindowContent::Database),
+        "remoteHost" => Some(ToolWindowContent::RemoteHost),
+        "agents" => Some(ToolWindowContent::Agents),
+        "maven" => Some(ToolWindowContent::Maven),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ToolWindowContent {
+    Project,
+    Structure,
+    Bookmarks,
+    Find,
+    Problems,
+    Commit,
+    Git,
+    Coverage,
+    Profiler,
+    Duplicates,
+    Logcat,
+    Todo,
+    Services,
+    PullRequests,
+    Database,
+    RemoteHost,
+    Agents,
+    Maven,
+}
+
+fn tool_window_icon_asset(icon: &str) -> &'static str {
+    match icon {
+        "toolwindow-project" | "folder" => "project",
+        "toolwindow-find" | "search" => "search",
+        "toolwindow-maven" => "maven",
+        "toolwindow-terminal" | "terminal" => "terminal",
+        "toolwindow-run" | "run" => "run",
+        "toolwindow-debug" | "debug" => "debug",
+        "toolwindow-build" | "build" => "build",
+        "toolwindow-commit" => "commit",
+        "toolwindow-notifications" | "bell" => "notifications",
+        "toolwindow-usages" => "toolwindow_usages",
+        "toolwindow-graphql" => "toolwindow_graphql",
+        "toolwindow-todo" | "todo" => "todo",
+        "toolwindow-coverage" => "coverage",
+        "toolwindow-bookmarks" | "bookmark" => "bookmarks",
+        "toolwindow-git" => "git",
+        "toolwindow-services" => "services",
+        "toolwindow-profiler" => "profiler",
+        "toolwindow-logcat" => "logcat",
+        "toolwindow-inspection" => "analysis",
+        "toolwindow-duplicates" => "duplicates",
+        "toolwindow-structure" | "structure" => "structure",
+        "toolwindow-hierarchy" => "hierarchy",
+        "toolwindow-pull-requests" => "pull_requests",
+        "toolwindow-problems" | "problems" => "problems",
+        "toolwindow-database" => "database",
+        "toolwindow-agents" => "agents",
+        "library" => "library",
+        "image" => "image",
+        "package" => "package",
+        "web" => "web",
+        "diff" => "git",
+        _ => "project",
+    }
+}
+
+fn file_icon_name(name: &str, is_directory: bool) -> &'static str {
+    if is_directory {
+        return "folder";
+    }
+    let lower = name.to_ascii_lowercase();
+    if lower.starts_with("dockerfile.") || lower.starts_with("containerfile.") {
+        return "file_docker";
+    }
+    if lower.starts_with(".env") {
+        return "file_dotenv";
+    }
+    if lower.starts_with("license") || lower.starts_with("licence") || lower.starts_with("copying")
+    {
+        return "file_license";
+    }
+    if lower.starts_with("requirements") && lower.ends_with(".txt") {
+        return "file_requirements";
+    }
+    if (lower.starts_with("tsconfig") || lower.starts_with("jsconfig")) && lower.ends_with(".json")
+    {
+        return "file_config";
+    }
+    let named = match lower.as_str() {
+        "dockerfile" | "containerfile" => Some("file_docker"),
+        "makefile" | "gnumakefile" | "bsdmakefile" | "makefile.am" | "makefile.in" | "kbuild" => {
+            Some("file_makefile")
+        }
+        "cmakelists.txt" | "cmakecache.txt" => Some("file_cmake"),
+        ".gitattributes"
+        | ".gitmodules"
+        | ".gitconfig"
+        | ".git-blame-ignore-revs"
+        | ".mailmap"
+        | ".worktreeinclude" => Some("file_git"),
+        ".gitignore" | ".gitignore_global" | ".dockerignore" | ".npmignore" | ".prettierignore"
+        | ".eslintignore" | ".stylelintignore" | ".hgignore" | ".ignore" | ".rgignore"
+        | ".fdignore" | ".helmignore" | ".vscodeignore" | ".gcloudignore" | ".slugignore"
+        | ".cfignore" | ".bzrignore" | ".containerignore" => Some("file_ignored"),
+        ".editorconfig" | "justfile" | "procfile" | ".npmrc" | ".nvmrc" | ".yarnrc"
+        | ".node-version" | ".python-version" | ".ruby-version" | ".tool-versions"
+        | ".browserslistrc" | ".pypirc" | ".flake8" | ".pylintrc" | "pylintrc" | "setup.cfg"
+        | "tox.ini" | "pytest.ini" | "mypy.ini" | ".coveragerc" | ".hgrc" | "hgrc"
+        | "credentials" | ".jshintrc" | ".gemrc" | ".clang-format" | ".clang-tidy" | ".clangd"
+        | ".watchmanconfig" | ".arcconfig" => Some("file_config"),
+        "package.json" => Some("file_npm"),
+        "package-lock.json"
+        | "npm-shrinkwrap.json"
+        | "pnpm-lock.yaml"
+        | "bun.lockb"
+        | "deno.lock"
+        | "go.sum"
+        | "go.work.sum"
+        | "package.resolved" => Some("file_lock"),
+        "cargo.toml" => Some("file_cargo"),
+        "cargo.lock" => Some("file_cargo_lock"),
+        "go.mod" => Some("file_gomod"),
+        "go.work" => Some("file_gowork"),
+        "pyproject.toml" => Some("file_pyproject"),
+        "pipfile" => Some("file_pipenv"),
+        "sconstruct" | "sconscript" => Some("file_python"),
+        "gemfile" | "rakefile" | "podfile" | "vagrantfile" | "brewfile" | "guardfile"
+        | "fastfile" | "appfile" | "capfile" | "dangerfile" | "steepfile" | ".irbrc" | ".pryrc" => {
+            Some("file_ruby")
+        }
+        ".bashrc" | ".bash_profile" | ".bash_login" | ".bash_logout" | ".bash_aliases"
+        | ".profile" | ".zshrc" | ".zshenv" | ".zprofile" | ".zlogin" | ".zlogout" | ".kshrc"
+        | "pkgbuild" | "apkbuild" | ".envrc" => Some("file_shell"),
+        ".flaskenv" => Some("file_dotenv"),
+        "gradlew" => Some("file_gradle"),
+        "pom.xml" | "mvnw" => Some("file_maven"),
+        "jenkinsfile" => Some("file_jenkins"),
+        "build" | "workspace" | ".bazelrc" | ".bazelversion" => Some("file_bazel"),
+        ".terraformrc" | "terraform.rc" => Some("file_terraform"),
+        "deps.edn" | "project.clj" | "bb.edn" => Some("file_clojure"),
+        "rebar.config" | "sys.config" => Some("file_erlang"),
+        ".rprofile" => Some("file_r"),
+        ".luacheckrc" => Some("file_lua"),
+        "citation.cff" => Some("file_yaml"),
+        "manifest.mf" => Some("file_manifest"),
+        "readme" | "readme.txt" => Some("file_readme"),
+        "authors" | "notice" | "codeowners" | "contributors" | "changelog" => Some("file_text"),
+        _ => None,
+    };
+    if let Some(icon) = named {
+        return icon;
+    }
+    let Some(dot) = lower.rfind('.') else {
+        return "file_text";
+    };
+    if dot == 0 {
+        return "file_text";
+    }
+    let extension = &lower[dot + 1..];
+    let previous = lower[..dot].rfind('.');
+    let compound = previous.map(|previous| &lower[previous + 1..]);
+    if compound == Some("gradle.kts") {
+        return "file_gradle_kts";
+    }
+    if lower.ends_with("_test.go") {
+        return "file_go_test";
+    }
+    match extension {
+        "py" | "pyi" | "pyw" | "pyx" | "pxd" => "file_python",
+        "ipynb" => "file_jupyter",
+        "js" | "mjs" | "cjs" => "file_js",
+        "jsx" => "file_jsx",
+        "ts" | "mts" | "cts" => "file_ts",
+        "tsx" => "file_tsx",
+        "vue" => "file_vue",
+        "svelte" => "file_svelte",
+        "jsp" | "jspx" | "jspf" | "jsph" | "tag" | "tagf" | "tagx" => "file_jsp",
+        "ftl" | "ftlh" | "ftlx" => "file_freemarker",
+        "astro" => "file_astro",
+        "json" | "jsonc" | "json5" | "jsonl" | "ndjson" | "geojson" | "topojson"
+        | "webmanifest" | "har" | "avsc" | "code-workspace" | "code-snippets" | "map"
+        | "uproject" | "uplugin" => "file_json",
+        "md" | "mdx" | "markdown" | "mdown" | "mkd" | "mkdn" | "mdwn" | "ronn" | "workbook" => {
+            "file_md"
+        }
+        "doc" | "docx" | "rtf" | "odt" => "file_word",
+        "pdf" => "file_pdf",
+        "rst" => "file_rst",
+        "yaml" | "yml" => "file_yaml",
+        "toml" => "file_toml",
+        "txt" | "text" => "file_text",
+        "log" => "file_log",
+        "csv" | "tsv" => "file_csv",
+        "html" | "htm" | "shtml" | "html.tmpl" | "djhtml" => "file_html",
+        "xhtml" => "file_xhtml",
+        "css" | "pcss" | "postcss" => "file_css",
+        "less" => "file_less",
+        "sass" => "file_sass",
+        "scss" => "file_scss",
+        "xml" | "xsl" | "xslt" | "plist" | "csproj" | "fsproj" | "vbproj" | "props" | "targets"
+        | "nuspec" | "xaml" | "axaml" | "resx" | "wsdl" | "fxml" | "iml" | "jnlp" | "rss"
+        | "atom" | "xliff" | "xlf" | "storyboard" | "xib" | "tld" | "pom" => "file_xml",
+        "xsd" => "file_xsd",
+        "sh" | "bash" | "zsh" | "ksh" | "ash" | "dash" | "bats" | "fish" | "command" => {
+            "file_shell"
+        }
+        "ps1" | "psm1" | "psd1" | "pssc" | "psrc" => "file_powershell",
+        "bat" | "cmd" | "exe" => "file_windows",
+        "sql" | "ddl" | "dml" | "psql" | "pgsql" | "mysql" => "file_sql",
+        "graphql" | "graphqls" | "gql" => "file_graphql",
+        "proto" => "file_proto",
+        "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp" | "ico" | "icns" | "bmp" | "tif"
+        | "tiff" | "avif" => "file_image",
+        "zip" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "zst" | "7z" | "rar" | "jar" | "war"
+        | "whl" | "egg" => "file_archive",
+        "ini" | "cfg" | "conf" | "cnf" | "inf" | "reg" | "url" | "desktop" | "service"
+        | "socket" | "timer" | "config" => "file_config",
+        "env" => "file_dotenv",
+        "lock" | "lockb" => "file_lock",
+        "dockerignore" | "gitignore" => "file_ignored",
+        "properties" | "prefs" => "file_properties",
+        "ttf" | "otf" | "woff" | "woff2" => "file_font",
+        "patch" | "diff" | "rej" => "file_patch",
+        "java" => "file_java",
+        "kt" => "file_kotlin",
+        "kts" => "file_kotlin_script",
+        "groovy" | "gvy" | "gy" | "gsh" => "file_groovy",
+        "gradle" => "file_gradle",
+        "scala" | "sc" | "sbt" | "mill" => "file_scala",
+        "php" | "phtml" | "php3" | "php4" | "php5" | "phps" | "phpt" => "file_php",
+        "pl" | "pm" | "pod" | "psgi" | "cgi" => "file_perl",
+        "c" => "file_c",
+        "h" | "hpp" | "hh" | "hxx" | "h++" => "file_h",
+        "cpp" | "cc" | "cxx" | "c++" | "ipp" | "tpp" | "inl" | "ixx" | "cppm" | "ino" => "file_cpp",
+        "m" => "file_objc",
+        "mm" => "file_objcpp",
+        "cs" | "csx" => "file_csharp",
+        "fs" | "fsi" | "fsx" => "file_fsharp",
+        "swift" | "swiftinterface" => "file_swift",
+        "go" | "gotmpl" | "tmpl" => "file_go",
+        "rs" => "file_rust",
+        "rb" | "rake" | "gemspec" | "ru" | "rbi" | "jbuilder" | "podspec" | "erb" | "rhtml" => {
+            "file_ruby"
+        }
+        "lua" | "luau" | "rockspec" => "file_lua",
+        "zig" | "zon" => "file_zig",
+        "gd" => "file_gdscript",
+        "tscn" | "tres" | "godot" | "import" => "file_godot",
+        "gdshader" | "gdshaderinc" => "file_gdshader",
+        "adoc" | "asciidoc" => "file_asciidoc",
+        "typ" => "file_typst",
+        "d" | "di" => "file_d",
+        "feature" => "file_gherkin",
+        "prisma" => "file_prisma",
+        "slint" => "file_slint",
+        "dart" => "file_dart",
+        "ex" | "exs" => "file_elixir",
+        "erl" | "hrl" | "escript" | "app.src" => "file_erlang",
+        "hs" | "lhs" | "hs-boot" | "hsig" => "file_haskell",
+        "ml" | "mli" | "mll" | "mly" => "file_ocaml",
+        "clj" | "cljs" | "cljc" | "cljd" | "edn" | "bb" => "file_clojure",
+        "jl" => "file_julia",
+        "r" | "rprofile" => "file_r",
+        "nix" => "file_nix",
+        "tex" | "ltx" | "sty" | "cls" | "dtx" | "ins" | "bbx" | "cbx" | "bib" => "file_latex",
+        "dockerfile" | "containerfile" => "file_docker",
+        "mk" | "mak" | "make" => "file_makefile",
+        "cmake" => "file_cmake",
+        "bazel" | "bzl" => "file_bazel",
+        "tf" | "tofu" | "tfvars" | "tftest.hcl" => "file_terraform",
+        "hcl" | "nomad" | "pkr.hcl" => "file_hcl",
+        "http" | "rest" => "file_http",
+        "regexp" => "file_regexp",
+        "idl" => "file_idl",
+        "class" | "bin" | "dat" | "so" | "dylib" | "dll" | "o" | "a" | "wasm" | "pyc" => {
+            "file_binary"
+        }
+        "nim" | "wit" | "wat" | "sol" | "v" | "sv" => "file_code",
+        _ => "file_unknown",
+    }
+}
+
+fn file_presentation_icon(path: &std::path::Path) -> &'static str {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    let normalized = path.to_string_lossy().replace('\\', "/");
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".java") {
+        if normalized.contains("/src/test/")
+            || lower.ends_with("tests.java")
+            || lower.ends_with("it.java")
+        {
+            "jvm_test"
+        } else {
+            "class"
+        }
+    } else if (lower.ends_with(".yml")
+        || lower.ends_with(".yaml")
+        || lower.ends_with(".properties"))
+        && (lower.starts_with("application") || lower.starts_with("bootstrap"))
+        && normalized.contains("/resources/")
+    {
+        "run_spring"
+    } else {
+        file_icon_name(name, false)
+    }
+}
+
+fn folder_presentation_icon(relative: &str) -> &'static str {
+    let normalized = format!("/{}/", relative.trim_matches('/').replace('\\', "/"));
+    let lower = normalized.to_ascii_lowercase();
+    if lower.ends_with("/src/test/resources/") {
+        "folder_test_resources"
+    } else if lower.ends_with("/src/main/resources/") {
+        "folder_resources"
+    } else if lower.ends_with("/src/test/java/")
+        || lower.ends_with("/src/test/kotlin/")
+        || lower.ends_with("/src/test/groovy/")
+    {
+        "folder_test"
+    } else if lower.ends_with("/src/main/java/")
+        || lower.ends_with("/src/main/kotlin/")
+        || lower.ends_with("/src/main/groovy/")
+    {
+        "folder_source"
+    } else if lower.ends_with("/generated-test-sources/") {
+        "folder_generated_test"
+    } else if lower.ends_with("/generated-sources/") {
+        "folder_generated_source"
+    } else if lower.ends_with("/node_modules/")
+        || lower.ends_with("/.venv/")
+        || lower.ends_with("/vendor/")
+        || lower.ends_with("/site-packages/")
+    {
+        "folder_library"
+    } else if lower.contains("/javadoc/") {
+        "folder_javadoc"
+    } else if lower.ends_with("/target/classes/") || lower.ends_with("/build/classes/") {
+        "folder_compiled"
+    } else {
+        ""
+    }
+}
+
+fn symbol_presentation_icon(kind: SymbolKind) -> &'static str {
+    match kind {
+        SymbolKind::Class => "class",
+        SymbolKind::Interface | SymbolKind::Trait => "interface",
+        SymbolKind::Enum | SymbolKind::EnumMember => "enum",
+        SymbolKind::Struct => "class",
+        SymbolKind::Function => "function",
+        SymbolKind::Method | SymbolKind::Constructor => "method",
+        SymbolKind::Field | SymbolKind::Property => "field",
+        SymbolKind::Variable
+        | SymbolKind::Constant
+        | SymbolKind::Key
+        | SymbolKind::TypeParameter => "variable",
+        SymbolKind::Module | SymbolKind::Namespace | SymbolKind::Package | SymbolKind::File => {
+            "file_text"
+        }
+        _ => "file_text",
+    }
+}
+
+fn visual_layout_state(layout: &mut LayoutState, state: &str) {
+    if state != "04-java-editor" {
+        return;
+    }
+    layout.sizes.left = 440;
+    layout.sizes.right = 222;
+    layout.sizes.bottom = 280;
+    layout.visible.left = Some("project".into());
+    layout.visible.right = Some("maven".into());
+    layout.visible.bottom = Some("terminal".into());
+    layout.stripe_buttons.clear();
+    for window in rustidea_design::workbench::openidea_tool_windows_data() {
+        if window.stripe.as_deref() == Some("onUse") {
+            layout.stripe_buttons.insert(window.id.clone(), false);
+        }
+    }
+}
+
+fn tool_window_layout_path(config_dir: &std::path::Path, root: &std::path::Path) -> PathBuf {
+    let key: String = root
+        .to_string_lossy()
+        .chars()
+        .take(160)
+        .map(|character| {
+            if character.is_ascii_alphanumeric() {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    config_dir.join("tool-windows").join(format!("{key}.json"))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BottomMode {
@@ -333,6 +768,13 @@ enum BottomMode {
     Terminal,
     Build,
     Debug,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum StripeAction {
+    ToolWindow(String),
+    More,
+    CommandPalette,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -365,6 +807,100 @@ enum LogcatEvent {
     Finished(Result<(), String>),
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum SearchEverywhereTab {
+    #[default]
+    All,
+    Classes,
+    Files,
+    Symbols,
+    Actions,
+    Text,
+}
+
+impl SearchEverywhereTab {
+    fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Classes => "Classes",
+            Self::Files => "Files",
+            Self::Symbols => "Symbols",
+            Self::Actions => "Actions",
+            Self::Text => "Text",
+        }
+    }
+
+    fn hint(self) -> &'static str {
+        match self {
+            Self::All => "Type / to see commands",
+            Self::Classes => "Classes, interfaces, structs, enums",
+            Self::Files => "File names",
+            Self::Symbols => "Methods and fields",
+            Self::Actions => "Type to see commands",
+            Self::Text => "Search text in project files",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+enum SearchEverywhereEntry {
+    Command {
+        tab: SearchEverywhereTab,
+        name: String,
+        label: String,
+    },
+    Action {
+        id: String,
+        title: String,
+        category: String,
+        keybinding: Option<String>,
+        icon: Option<String>,
+    },
+    File(ide_index::FileMatch),
+    Symbol(ide_index::SymbolMatch),
+    Text {
+        path: PathBuf,
+        rel_path: String,
+        line: u32,
+        column: u32,
+        text: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ParsedSearchCommand {
+    List(Vec<(SearchEverywhereTab, String, String)>),
+    Run(SearchEverywhereTab, String),
+}
+
+/// OpenIDEA's `/` scope commands: `/fi` lists matching tabs, while
+/// `/files foo` switches to Files and searches for `foo`.
+fn parse_search_everywhere_command(query: &str) -> Option<ParsedSearchCommand> {
+    let rest = query.strip_prefix('/')?;
+    let mut parts = rest.splitn(2, char::is_whitespace);
+    let word = parts.next().unwrap_or_default().to_ascii_lowercase();
+    let argument = parts.next();
+    let commands = [
+        (SearchEverywhereTab::Classes, "classes", "Classes"),
+        (SearchEverywhereTab::Files, "files", "Files"),
+        (SearchEverywhereTab::Symbols, "symbols", "Symbols"),
+        (SearchEverywhereTab::Actions, "actions", "Actions"),
+        (SearchEverywhereTab::Text, "text", "Text"),
+    ];
+    if let Some(argument) = argument {
+        return commands
+            .iter()
+            .find(|(_, name, _)| *name == word)
+            .map(|(tab, _, _)| ParsedSearchCommand::Run(*tab, argument.to_owned()));
+    }
+    let matching: Vec<_> = commands
+        .iter()
+        .filter(|(_, name, _)| name.starts_with(&word))
+        .map(|(tab, name, label)| (*tab, format!("/{name}"), (*label).to_owned()))
+        .collect();
+    (!matching.is_empty()).then_some(ParsedSearchCommand::List(matching))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Command {
     Save,
@@ -372,6 +908,9 @@ enum Command {
     RenameSymbol,
     CloseTab,
     ToggleSplit,
+    SearchEverywhere,
+    FindAction,
+    GoToClass,
     QuickOpen,
     GoToSymbol,
     FindUsages,
@@ -422,12 +961,15 @@ enum Command {
 }
 
 impl Command {
-    const ALL: [Command; 52] = [
+    const ALL: [Command; 55] = [
         Command::Save,
         Command::SaveAs,
         Command::RenameSymbol,
         Command::CloseTab,
         Command::ToggleSplit,
+        Command::SearchEverywhere,
+        Command::FindAction,
+        Command::GoToClass,
         Command::QuickOpen,
         Command::GoToSymbol,
         Command::FindUsages,
@@ -479,14 +1021,17 @@ impl Command {
 
     fn label(self) -> &'static str {
         match self {
-            Command::Save => "Save file",
+            Command::Save => "Save All",
             Command::SaveAs => "Save As…",
-            Command::RenameSymbol => "Rename symbol at cursor",
-            Command::CloseTab => "Close tab",
-            Command::ToggleSplit => "Toggle split editor",
-            Command::QuickOpen => "Quick open file",
-            Command::GoToSymbol => "Go to symbol",
-            Command::FindUsages => "Find usages at cursor",
+            Command::RenameSymbol => "Rename…",
+            Command::CloseTab => "Close Tab",
+            Command::ToggleSplit => "Split Right",
+            Command::SearchEverywhere => "Search Everywhere",
+            Command::FindAction => "Find Action…",
+            Command::GoToClass => "Go to Class…",
+            Command::QuickOpen => "Go to File…",
+            Command::GoToSymbol => "Go to Symbol…",
+            Command::FindUsages => "Find Usages",
             Command::ShowProject => "Show Project",
             Command::ShowSearch => "Show Find in Files",
             Command::ShowTodo => "Show TODO",
@@ -534,6 +1079,61 @@ impl Command {
         }
     }
 
+    fn action_id(self) -> Option<&'static str> {
+        match self {
+            Command::Save => Some("file.save"),
+            Command::RenameSymbol => Some("refactor.rename"),
+            Command::CloseTab => Some("editor.closeTab"),
+            Command::ToggleSplit => Some("editor.splitRight"),
+            Command::SearchEverywhere => Some("navigate.searchEverywhere"),
+            Command::FindAction => Some("navigate.findAction"),
+            Command::GoToClass => Some("navigate.gotoClass"),
+            Command::QuickOpen => Some("navigate.gotoFile"),
+            Command::GoToSymbol => Some("navigate.gotoSymbol"),
+            Command::FindUsages => Some("find.usages"),
+            Command::ShowSettings => Some("file.settings"),
+            Command::NewScratch => Some("file.newScratchFile"),
+            Command::RunSelected => Some("run.run"),
+            Command::BuildProject => Some("build.buildProject"),
+            Command::RebuildProject => Some("build.rebuildProject"),
+            _ => None,
+        }
+    }
+
+    fn tool_window_id(self) -> Option<&'static str> {
+        match self {
+            Command::ShowProject => Some("project"),
+            Command::ShowSearch => Some("find"),
+            Command::ShowTodo => Some("todo"),
+            Command::ShowDependencies => Some("maven"),
+            Command::ShowCoverage => Some("coverage"),
+            Command::ShowBookmarks => Some("bookmarks"),
+            Command::ShowGit => Some("commit"),
+            Command::ShowGitLog => Some("git"),
+            Command::ShowServices => Some("services"),
+            Command::ShowGitHub => Some("pullRequests"),
+            Command::ShowProfiler => Some("profiler"),
+            Command::ShowLogcat => Some("logcat"),
+            Command::ShowOutline => Some("structure"),
+            Command::ShowProblems => Some("problems"),
+            Command::ShowDatabase => Some("database"),
+            Command::ShowAgents => Some("agents"),
+            Command::ShowRemote => Some("remoteHost"),
+            Command::ShowRun => Some("run"),
+            Command::ShowTerminal => Some("terminal"),
+            Command::ShowBuild => Some("build"),
+            Command::ShowDebug => Some("debug"),
+            _ => None,
+        }
+    }
+
+    fn action_key(self) -> Option<String> {
+        self.action_id().map(str::to_owned).or_else(|| {
+            self.tool_window_id()
+                .map(|window| format!("toolwindow.{window}"))
+        })
+    }
+
     fn matches(self, query: &str) -> bool {
         if query.is_empty() {
             return true;
@@ -544,6 +1144,229 @@ impl Command {
             .split_whitespace()
             .all(|term| label.contains(term) || terms.any(|word| word.starts_with(term)))
     }
+}
+
+fn action_matches(action: &rustidea_design::workbench::ActionContribution, query: &str) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    let haystack = format!(
+        "{} {} {} {}",
+        action.id,
+        action.title,
+        action.category.as_deref().unwrap_or_default(),
+        action.keywords.join(" ")
+    )
+    .to_lowercase();
+    query.split_whitespace().all(|term| haystack.contains(term))
+}
+
+pub(crate) fn native_action_keybindings() -> Vec<(String, String)> {
+    let mut ids = Command::ALL
+        .iter()
+        .filter_map(|command| command.action_key())
+        .collect::<Vec<_>>();
+    ids.push("file.closeProject".into());
+    let mut bindings = Vec::new();
+    for id in ids {
+        for binding in rustidea_design::workbench::openidea_bindings(&id).unwrap_or_default() {
+            if let Some(keystroke) = gpui_keystroke(binding) {
+                bindings.push((keystroke, id.clone()));
+            }
+        }
+    }
+    bindings
+}
+
+fn gpui_keystroke(binding: &str) -> Option<String> {
+    let mut strokes = Vec::new();
+    for stroke in binding.split_whitespace() {
+        if stroke.starts_with("Button")
+            || stroke.starts_with("Wheel")
+            || stroke.starts_with("Swipe")
+        {
+            return None;
+        }
+        let mut parts = stroke.split('+');
+        let mut converted = Vec::new();
+        let count = parts.clone().count();
+        for (index, part) in parts.by_ref().enumerate() {
+            let modifier = match part {
+                "Meta" => Some("cmd"),
+                "Ctrl" => Some("ctrl"),
+                "Alt" => Some("alt"),
+                "Shift" => Some("shift"),
+                _ => None,
+            };
+            if let Some(modifier) = modifier {
+                converted.push(modifier.to_owned());
+            } else {
+                let key = if part == "Space" {
+                    "space".to_owned()
+                } else if index + 1 == count {
+                    part.to_ascii_lowercase()
+                } else {
+                    return None;
+                };
+                converted.push(key);
+            }
+        }
+        strokes.push(converted.join("-"));
+    }
+    (!strokes.is_empty()).then(|| strokes.join(" "))
+}
+
+fn shortcut_label(binding: &str) -> String {
+    if binding.trim() == "Shift Shift" {
+        return "⇧⇧".into();
+    }
+    let parts: Vec<_> = binding.split('+').collect();
+    let modifiers_only = parts.iter().all(|part| {
+        matches!(
+            part.to_ascii_lowercase().as_str(),
+            "ctrl" | "alt" | "shift" | "meta"
+        )
+    });
+    if modifiers_only {
+        let symbol = |part: &str| match part.to_ascii_lowercase().as_str() {
+            "ctrl" => "⌃",
+            "alt" => "⌥",
+            "shift" => "⇧",
+            "meta" => "⌘",
+            _ => "",
+        };
+        return parts
+            .iter()
+            .map(|part| symbol(part))
+            .collect::<Vec<_>>()
+            .join("");
+    }
+    let mut ctrl = false;
+    let mut alt = false;
+    let mut shift = false;
+    let mut meta = false;
+    let mut key = String::new();
+    for part in parts {
+        match part.to_ascii_lowercase().as_str() {
+            "ctrl" => ctrl = true,
+            "alt" => alt = true,
+            "shift" => shift = true,
+            "meta" => meta = true,
+            _ => key.push_str(part),
+        }
+    }
+    key = match key.as_str() {
+        "Enter" => "↵".into(),
+        "Escape" => "⎋".into(),
+        "Tab" => "⇥".into(),
+        _ => key,
+    };
+    let mut modifiers = String::new();
+    if ctrl {
+        modifiers.push('⌃');
+    }
+    if alt {
+        modifiers.push('⌥');
+    }
+    if shift {
+        modifiers.push('⇧');
+    }
+    if meta {
+        modifiers.push('⌘');
+    }
+    format!("{modifiers}{key}")
+}
+
+fn basic_name_match_weight(text: &str, query: &str) -> i32 {
+    let text = text.to_lowercase();
+    let query = query.to_lowercase();
+    if query.is_empty() {
+        return 0;
+    }
+    let raw = if text == query {
+        1000
+    } else if text.starts_with(&query) {
+        800
+    } else if let Some(position) = text.find(&query) {
+        600 - (position as i32).min(100) * 2
+    } else {
+        let mut chars = text.chars();
+        if query
+            .chars()
+            .all(|needle| chars.any(|candidate| candidate == needle))
+        {
+            200
+        } else {
+            return 0;
+        }
+    };
+    raw - (text.chars().count() as i32).min(60)
+}
+
+fn search_entry_weight(entry: &SearchEverywhereEntry, query: &str, index: usize) -> i32 {
+    match entry {
+        SearchEverywhereEntry::Command { name, .. } => {
+            basic_name_match_weight(name, query).max(0) - 400
+        }
+        SearchEverywhereEntry::File(file) => {
+            let name = file.rel_path.rsplit('/').next().unwrap_or(&file.rel_path);
+            basic_name_match_weight(name, query)
+        }
+        SearchEverywhereEntry::Symbol(symbol) => {
+            if symbol.name.eq_ignore_ascii_case(query) {
+                4000 - index as i32
+            } else {
+                3000 - index as i32
+            }
+        }
+        SearchEverywhereEntry::Action { title, .. } => {
+            basic_name_match_weight(title, query).max(0) - 400
+        }
+        SearchEverywhereEntry::Text { .. } => 350,
+    }
+}
+
+fn mix_search_everywhere(
+    classes: Vec<SearchEverywhereEntry>,
+    files: Vec<SearchEverywhereEntry>,
+    symbols: Vec<SearchEverywhereEntry>,
+    actions: Vec<SearchEverywhereEntry>,
+    text: Vec<SearchEverywhereEntry>,
+    query: &str,
+) -> Vec<SearchEverywhereEntry> {
+    let mut weighted = Vec::new();
+    for (rank, section) in [classes, files, symbols, actions, text]
+        .into_iter()
+        .enumerate()
+    {
+        let mut cap = i32::MAX;
+        for (index, entry) in section.into_iter().enumerate() {
+            cap = cap.min(search_entry_weight(&entry, query, index));
+            weighted.push((cap, rank, weighted.len(), entry));
+        }
+    }
+    weighted.sort_by(|left, right| {
+        right
+            .0
+            .cmp(&left.0)
+            .then_with(|| left.1.cmp(&right.1))
+            .then_with(|| left.2.cmp(&right.2))
+    });
+    if std::env::var_os("RUSTIDEA_RENDER_DEBUG").is_some() {
+        for (weight, rank, _, entry) in &weighted {
+            let label = match entry {
+                SearchEverywhereEntry::Command { name, .. } => format!("command {name}"),
+                SearchEverywhereEntry::File(file) => format!("file {}", file.rel_path),
+                SearchEverywhereEntry::Symbol(symbol) => {
+                    format!("{:?} {}", symbol.kind, symbol.name)
+                }
+                SearchEverywhereEntry::Action { title, .. } => format!("action {title}"),
+                SearchEverywhereEntry::Text { text, .. } => format!("text {text}"),
+            };
+            eprintln!("SEARCH_RANK weight={weight} rank={rank} {label}");
+        }
+    }
+    weighted.into_iter().map(|(_, _, _, entry)| entry).collect()
 }
 
 fn refresh_window(handle: Option<gpui::WindowHandle<Workbench>>, cx: &mut gpui::AsyncApp) {
@@ -900,7 +1723,8 @@ fn agent_entry_display(entry: &ide_agent::AgentEntry) -> (&'static str, String) 
 pub struct InitialState {
     pub project: ide_host::ops::project::ProjectInfo,
     pub root_listing: Vec<ide_vfs::FileEntry>,
-    pub document: Option<ide_workspace::DocumentInfo>,
+    /// Files opened from the command line, in tab order. The last one is active.
+    pub documents: Vec<ide_workspace::DocumentInfo>,
 }
 
 #[derive(Clone)]
@@ -913,21 +1737,86 @@ struct ProblemItem {
     source: Option<String>,
 }
 
+#[derive(Clone)]
+struct CodeVisionLens {
+    anchor_row: u32,
+    line: u32,
+    column: u32,
+    usages: usize,
+    author: Option<String>,
+    author_date: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+struct CodeVisionTarget {
+    line: u32,
+    column: u32,
+    anchor_row: u32,
+    start_line: u32,
+    end_line: u32,
+}
+
+fn code_vision_author(
+    blame: &[ide_vcs::BlameLine],
+    start_line: u32,
+    end_line: u32,
+) -> (Option<String>, Option<String>) {
+    let mut latest = HashMap::<String, f64>::new();
+    for line in blame
+        .iter()
+        .skip(start_line as usize)
+        .take((end_line.saturating_sub(start_line) + 1) as usize)
+    {
+        if line.commit.chars().all(|ch| ch == '0') || line.author.is_empty() {
+            continue;
+        }
+        let previous = latest
+            .entry(line.author.clone())
+            .or_insert(f64::NEG_INFINITY);
+        *previous = previous.max(line.time_ms);
+    }
+    if latest.is_empty() {
+        return (None, None);
+    }
+    let mut authors = latest.into_iter().collect::<Vec<_>>();
+    authors.sort_by(|(_, left), (_, right)| right.total_cmp(left));
+    let (author, time_ms) = &authors[0];
+    let label = if authors.len() > 1 {
+        format!("{author} +{}", authors.len() - 1)
+    } else {
+        author.clone()
+    };
+    let date = chrono::Local
+        .timestamp_millis_opt(*time_ms as i64)
+        .single()
+        .map(|date| date.format("%y/%m/%d").to_string());
+    (Some(label), date)
+}
+
 pub struct Workbench {
     host: Arc<NativeHost>,
     language_registry: Arc<language::LanguageRegistry>,
     root: PathBuf,
+    project_name: String,
+    contributions: Contributions,
+    layout: LayoutState,
+    layout_path: PathBuf,
     tree: ProjectTree,
     tree_scroll: UniformListScrollHandle,
+    tab_scroll: ScrollHandle,
     documents: HashMap<DocId, ZedDocument>,
     store: DocumentStore<DocId>,
     editors: HashMap<(DocId, bool), Entity<Editor>>,
     split: bool,
+    split_vertical: bool,
+    tab_actions_more: bool,
     order: Vec<DocId>,
+    closed_tabs: Vec<PathBuf>,
     active: Option<DocId>,
     subscriptions: HashMap<DocId, Subscription>,
     diagnostic_servers: HashMap<String, LanguageServerId>,
     next_diagnostic_server: usize,
+    lsp_servers: Vec<ide_lsp::types::ServerInfo>,
     theme: Theme,
     status: gpui::SharedString,
     save_as: bool,
@@ -953,7 +1842,7 @@ pub struct Workbench {
     run_cwd_input: Entity<TextInput>,
     run_env_input: Entity<TextInput>,
     run_editor_status: gpui::SharedString,
-    sidebar_mode: SidebarMode,
+    auxiliary_view: Option<AuxiliaryView>,
     search_input: Entity<TextInput>,
     search_pattern: String,
     search_results: Vec<ide_search::FileMatches>,
@@ -1112,6 +2001,9 @@ pub struct Workbench {
     outline: Vec<OutlineItem>,
     outline_status: gpui::SharedString,
     outline_doc: Option<DocId>,
+    code_vision: HashMap<(DocId, bool), CodeVisionLens>,
+    code_vision_blocks: HashMap<(DocId, bool), Vec<CustomBlockId>>,
+    code_vision_generation: u64,
     problems: Vec<ProblemItem>,
     settings_data: ide_core::settings::Settings,
     settings_filter_input: Entity<TextInput>,
@@ -1217,15 +2109,30 @@ pub struct Workbench {
     fast_open_status: gpui::SharedString,
     _fast_open_subscription: Subscription,
     command_palette: bool,
+    tool_window_more: bool,
     command_palette_input: Entity<TextInput>,
     command_palette_query: String,
     command_palette_selected: usize,
     pending_command: Option<Command>,
+    pending_openidea_action: Option<String>,
     _command_palette_subscription: Subscription,
+    search_everywhere: bool,
+    search_everywhere_tab: SearchEverywhereTab,
+    search_everywhere_input: Entity<TextInput>,
+    search_everywhere_query: String,
+    search_everywhere_entries: Vec<SearchEverywhereEntry>,
+    search_everywhere_selected: usize,
+    search_everywhere_status: gpui::SharedString,
+    search_everywhere_generation: u64,
+    search_everywhere_preview: bool,
+    search_everywhere_include_non_project: bool,
+    recent_actions: Vec<String>,
+    _search_everywhere_subscription: Subscription,
     symbol_search: bool,
     symbol_input: Entity<TextInput>,
     symbol_query: String,
     symbol_results: Vec<ide_index::SymbolMatch>,
+    symbol_filter: ide_index::SymbolFilter,
     symbol_selected: usize,
     symbol_status: gpui::SharedString,
     _symbol_subscription: Subscription,
@@ -1273,18 +2180,40 @@ impl Workbench {
         let InitialState {
             project,
             root_listing,
-            document,
+            documents,
         } = initial;
+        let project_name = project.name.clone();
+        let contributions = openidea_tool_windows();
+        let layout_path = tool_window_layout_path(&host.config_dir(), &root);
+        let snapshot = std::fs::read_to_string(&layout_path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<LayoutSnapshot>(&text).ok());
+        let mut layout =
+            LayoutState::load_with(&contributions, root.to_string_lossy().to_string(), snapshot);
+        if let Ok(state) = std::env::var("RUSTIDEA_ZED_VISUAL_STATE") {
+            visual_layout_state(&mut layout, &state);
+        }
         let window_handle = window.window_handle().downcast::<Workbench>();
         let mut tree = ProjectTree::new(root.clone());
         tree.apply_directory(root.clone(), root_listing);
         tree.rebuild();
         let registry_for_initial = language_registry.clone();
         let split = std::env::var_os("RUSTIDEA_ZED_SMOKE_SPLIT").is_some();
-        let status = format!("{} · {}", project.name, root.display());
+        let status = format!("{} · {}", project_name, root.display());
         let run_configs = host.run_configs().unwrap_or_default();
+        let selected_run = run_configs
+            .iter()
+            .rposition(|config| !config.detected)
+            .unwrap_or(0);
         let run_status = format!("{} run configurations", run_configs.len()).into();
-        let theme = Theme::for_mode(ThemeMode::Light);
+        let initial_settings = host.settings();
+        let theme = theme_for_openidea_settings(&initial_settings, window);
+        if let Ok(editor_theme) = ThemeRegistry::global(cx).get(match theme.mode {
+            ThemeMode::Light => "openidea-light",
+            ThemeMode::Dark => "openidea-dark",
+        }) {
+            GlobalTheme::update_theme(cx, editor_theme);
+        }
         let search_input = cx.new(|cx| {
             TextInput::new(
                 "Search project files…",
@@ -1303,7 +2232,8 @@ impl Workbench {
                 app.search_pattern = pattern.clone();
             }
             TextInputEvent::Cancel => {
-                app.sidebar_mode = SidebarMode::Project;
+                app.auxiliary_view = None;
+                app.layout.show(&app.contributions, "project", true);
                 cx.notify();
             }
             TextInputEvent::MoveSelection(_) => {}
@@ -1550,6 +2480,42 @@ impl Workbench {
                     cx.notify();
                 }
             });
+        let search_everywhere_input = cx.new(|cx| {
+            TextInput::new(
+                "Search Everywhere…",
+                theme.text,
+                theme.faint,
+                theme.selection,
+                theme.cursor,
+                cx,
+            )
+        });
+        let search_everywhere_subscription =
+            cx.subscribe(&search_everywhere_input, |app, _, event, cx| match event {
+                TextInputEvent::Change(query) => {
+                    app.handle_search_everywhere_query(query.clone(), cx);
+                }
+                TextInputEvent::MoveSelection(delta) => {
+                    if app.search_everywhere_entries.is_empty() {
+                        return;
+                    }
+                    let last = app.search_everywhere_entries.len() - 1;
+                    let current = app.search_everywhere_selected.min(last);
+                    app.search_everywhere_selected = if *delta < 0 {
+                        current.saturating_sub(1)
+                    } else {
+                        (current + 1).min(last)
+                    };
+                    cx.notify();
+                }
+                TextInputEvent::Submit(_) => {
+                    app.activate_search_everywhere(cx);
+                }
+                TextInputEvent::Cancel => {
+                    app.search_everywhere = false;
+                    cx.notify();
+                }
+            });
         let symbol_input = cx.new(|cx| {
             TextInput::new(
                 "Search project symbols…",
@@ -1595,7 +2561,7 @@ impl Workbench {
                 cx.notify();
             }
         });
-        let settings = host.settings();
+        let settings = initial_settings;
         let settings_filter_input = cx.new(|cx| {
             TextInput::new(
                 "Filter settings…",
@@ -1943,17 +2909,26 @@ impl Workbench {
             host,
             language_registry,
             root,
+            project_name,
+            contributions,
+            layout,
+            layout_path,
             tree,
             tree_scroll: UniformListScrollHandle::new(),
+            tab_scroll: ScrollHandle::new(),
             documents: HashMap::default(),
             store: DocumentStore::default(),
             editors: HashMap::default(),
             split,
+            split_vertical: false,
+            tab_actions_more: false,
             order: Vec::new(),
+            closed_tabs: Vec::new(),
             active: None,
             subscriptions: HashMap::default(),
             diagnostic_servers: HashMap::default(),
             next_diagnostic_server: 1,
+            lsp_servers: Vec::new(),
             theme,
             status: status.into(),
             save_as: false,
@@ -1967,7 +2942,7 @@ impl Workbench {
             diagnostics: HashMap::default(),
             window_handle,
             run_configs,
-            selected_run: 0,
+            selected_run,
             running_run: None,
             run_output: String::new(),
             run_status,
@@ -1979,7 +2954,7 @@ impl Workbench {
             run_cwd_input,
             run_env_input,
             run_editor_status: gpui::SharedString::default(),
-            sidebar_mode: SidebarMode::Project,
+            auxiliary_view: None,
             search_input,
             search_pattern: String::new(),
             search_results: Vec::new(),
@@ -2142,6 +3117,9 @@ impl Workbench {
             outline: Vec::new(),
             outline_status: "Open a file to see its structure".into(),
             outline_doc: None,
+            code_vision: HashMap::new(),
+            code_vision_blocks: HashMap::new(),
+            code_vision_generation: 0,
             problems: Vec::new(),
             settings_data: settings,
             settings_filter_input,
@@ -2247,15 +3225,30 @@ impl Workbench {
             fast_open_selected: 0,
             fast_open_status: "Type a file name".into(),
             command_palette: false,
+            tool_window_more: false,
             command_palette_input,
             command_palette_query: String::new(),
             command_palette_selected: 0,
             pending_command: None,
+            pending_openidea_action: None,
             _command_palette_subscription: command_palette_subscription,
+            search_everywhere: false,
+            search_everywhere_tab: SearchEverywhereTab::All,
+            search_everywhere_input,
+            search_everywhere_query: String::new(),
+            search_everywhere_entries: Vec::new(),
+            search_everywhere_selected: 0,
+            search_everywhere_status: "Type to search".into(),
+            search_everywhere_generation: 0,
+            search_everywhere_preview: false,
+            search_everywhere_include_non_project: false,
+            recent_actions: Vec::new(),
+            _search_everywhere_subscription: search_everywhere_subscription,
             symbol_search: false,
             symbol_input,
             symbol_query: String::new(),
             symbol_results: Vec::new(),
+            symbol_filter: ide_index::SymbolFilter::All,
             symbol_selected: 0,
             symbol_status: "Type a symbol name".into(),
             _symbol_subscription: symbol_subscription,
@@ -2290,8 +3283,19 @@ impl Workbench {
             _debug_eval_subscription: debug_eval_subscription,
             debug_status: "Select DEBUG to scan attachable processes".into(),
         };
-        if let Some(document) = document {
+        for document in documents {
             app.insert_document(document, &registry_for_initial, cx);
+        }
+        if std::env::var("RUSTIDEA_ZED_VISUAL_STATE").ok().as_deref() == Some("04-java-editor")
+            && let Some(doc) = app.active
+            && app.documents.get(&doc).is_some_and(|document| {
+                document
+                    .path
+                    .file_name()
+                    .is_some_and(|name| name == "RoleDirController.java")
+            })
+        {
+            app.goto_position_without_scroll(doc, 60, 15, window, cx);
         }
         let (agent_tx, mut agent_rx) = tokio::sync::mpsc::unbounded_channel();
         if let Ok(tasks) = app.host.agent_subscribe(agent_tx) {
@@ -2328,6 +3332,12 @@ impl Workbench {
                 }
             })
             .detach();
+        }
+        if app.layout.visible.right.as_deref() == Some("maven") {
+            app.refresh_dependencies(cx);
+        }
+        if std::env::var_os("RUSTIDEA_ZED_SMOKE_TERMINAL").is_some() {
+            app.ensure_terminal(window, cx);
         }
         app
     }
@@ -2367,7 +3377,12 @@ impl Workbench {
             let handle = this
                 .update(cx, |app, cx| {
                     match listing {
-                        Ok(listing) => app.tree.apply_directory(path, listing),
+                        Ok(listing) => {
+                            app.tree.apply_directory(path.clone(), listing);
+                            if let Some(child) = app.tree.compact_prefetch(&path) {
+                                app.load_directory(child, cx);
+                            }
+                        }
                         Err(error) => app.tree.apply_error(path, error.message),
                     }
                     cx.notify();
@@ -2382,49 +3397,427 @@ impl Workbench {
 
     fn activate(&mut self, doc: DocId, cx: &mut Context<Self>) {
         self.active = Some(doc);
-        if self.sidebar_mode == SidebarMode::Outline {
-            self.refresh_outline(cx);
+        if let Some(index) = self.order.iter().position(|candidate| *candidate == doc) {
+            self.tab_scroll.scroll_to_item(index);
         }
-        if self.sidebar_mode == SidebarMode::Http {
-            self.refresh_http(cx);
-        }
-        if self.sidebar_mode == SidebarMode::Notebook {
-            self.refresh_notebook(cx);
-        }
-        if self.sidebar_mode == SidebarMode::Mcp {
-            self.refresh_mcp(cx);
+        self.refresh_outline(cx);
+        self.refresh_code_vision(doc, cx);
+        match self.auxiliary_view {
+            Some(AuxiliaryView::Http) => self.refresh_http(cx),
+            Some(AuxiliaryView::Notebook) => self.refresh_notebook(cx),
+            Some(AuxiliaryView::Mcp) => self.refresh_mcp(cx),
+            _ => {}
         }
         cx.notify();
     }
 
-    fn select_sidebar(&mut self, mode: SidebarMode, cx: &mut Context<Self>) {
-        self.sidebar_mode = mode;
-        match mode {
-            SidebarMode::Outline => self.refresh_outline(cx),
-            SidebarMode::Settings => {
+    fn left_tool_window_id(&self) -> Option<&str> {
+        self.layout
+            .visible
+            .left
+            .as_deref()
+            .or(self.layout.visible.left_split.as_deref())
+    }
+
+    fn right_tool_window_id(&self) -> Option<&str> {
+        self.layout
+            .visible
+            .right
+            .as_deref()
+            .or(self.layout.visible.right_split.as_deref())
+    }
+
+    fn refresh_tool_window_content(&mut self, content: ToolWindowContent, cx: &mut Context<Self>) {
+        match content {
+            ToolWindowContent::Project => {}
+            ToolWindowContent::Structure => self.refresh_outline(cx),
+            ToolWindowContent::Bookmarks => {}
+            ToolWindowContent::Find => {}
+            ToolWindowContent::Problems => {}
+            ToolWindowContent::Commit => self.refresh_git(cx),
+            ToolWindowContent::Git => self.refresh_git_log(cx),
+            ToolWindowContent::Coverage => {}
+            ToolWindowContent::Profiler => {}
+            ToolWindowContent::Duplicates => {}
+            ToolWindowContent::Logcat => self.refresh_logcat_devices(cx),
+            ToolWindowContent::Todo => self.refresh_todo(cx),
+            ToolWindowContent::Services => self.refresh_docker(cx),
+            ToolWindowContent::PullRequests => self.refresh_github(cx),
+            ToolWindowContent::Database => self.refresh_db(cx),
+            ToolWindowContent::RemoteHost => self.refresh_remote(cx),
+            ToolWindowContent::Agents => self.refresh_agents(cx),
+            ToolWindowContent::Maven => self.refresh_dependencies(cx),
+        }
+    }
+
+    fn show_tool_window(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.contributions.tool_windows.contains(id) {
+            self.status = format!("Unknown OpenIDEA tool window: {id}").into();
+            cx.notify();
+            return;
+        }
+        self.auxiliary_view = None;
+        self.layout.show(&self.contributions, id, true);
+        if id == "duplicates" && self.duplicates_report.is_none() && !self.duplicates_busy {
+            self.run_duplicate_analysis(cx);
+        }
+        match id {
+            "run" => self.bottom_mode = BottomMode::Run,
+            "build" => {
+                if self.build_model.is_none() {
+                    self.refresh_build(cx);
+                }
+                self.bottom_mode = BottomMode::Build;
+            }
+            "debug" => {
+                if self.debug_attachables.is_empty() {
+                    self.refresh_debug(cx);
+                }
+                self.bottom_mode = BottomMode::Debug;
+            }
+            _ => {}
+        }
+        if let Some(content) = content_for_tool_window(id) {
+            self.refresh_tool_window_content(content, cx);
+        }
+        self.save_tool_window_layout();
+        cx.notify();
+    }
+
+    fn show_auxiliary_view(&mut self, view: AuxiliaryView, cx: &mut Context<Self>) {
+        self.auxiliary_view = Some(view);
+        match view {
+            AuxiliaryView::Analysis | AuxiliaryView::Heap => {}
+            AuxiliaryView::Http => self.refresh_http(cx),
+            AuxiliaryView::Mcp => self.refresh_mcp(cx),
+            AuxiliaryView::Notebook => self.refresh_notebook(cx),
+            AuxiliaryView::Plugins => self.refresh_plugins(cx),
+            AuxiliaryView::Recent => self.refresh_recent(cx),
+            AuxiliaryView::Scratch => self.refresh_scratches(cx),
+            AuxiliaryView::Settings => {
                 self.settings_data = self.host.settings();
                 self.settings_status = "Effective OpenIDEA settings".into();
             }
-            SidebarMode::Git => self.refresh_git(cx),
-            SidebarMode::GitLog => self.refresh_git_log(cx),
-            SidebarMode::Services => self.refresh_docker(cx),
-            SidebarMode::GitHub => self.refresh_github(cx),
-            SidebarMode::Logcat => self.refresh_logcat_devices(cx),
-            SidebarMode::Scratch => self.refresh_scratches(cx),
-            SidebarMode::Recent => self.refresh_recent(cx),
-            SidebarMode::Http => self.refresh_http(cx),
-            SidebarMode::Database => self.refresh_db(cx),
-            SidebarMode::Remote => self.refresh_remote(cx),
-            SidebarMode::Notebook => self.refresh_notebook(cx),
-            SidebarMode::Mcp => self.refresh_mcp(cx),
-            SidebarMode::Agents => self.refresh_agents(cx),
-            SidebarMode::Tools => self.refresh_tools(cx),
-            SidebarMode::Plugins => self.refresh_plugins(cx),
-            SidebarMode::Todo => self.refresh_todo(cx),
-            SidebarMode::Dependencies => self.refresh_dependencies(cx),
-            _ => {}
+            AuxiliaryView::Tools => self.refresh_tools(cx),
         }
         cx.notify();
+    }
+
+    fn toggle_tool_window(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.contributions.tool_windows.contains(id) {
+            return;
+        }
+        self.layout.activate(&self.contributions, id);
+        if !self.layout.is_visible(&self.contributions, id) {
+            self.save_tool_window_layout();
+            cx.notify();
+            return;
+        }
+        self.auxiliary_view = None;
+        match id {
+            "terminal" => {
+                self.ensure_terminal(window, cx);
+                self.bottom_mode = BottomMode::Terminal;
+            }
+            "build" => {
+                if self.build_model.is_none() {
+                    self.refresh_build(cx);
+                }
+                self.bottom_mode = BottomMode::Build;
+            }
+            "debug" => {
+                if self.debug_attachables.is_empty() {
+                    self.refresh_debug(cx);
+                }
+                self.bottom_mode = BottomMode::Debug;
+            }
+            "run" => self.bottom_mode = BottomMode::Run,
+            _ => {}
+        }
+        if let Some(content) = content_for_tool_window(id) {
+            self.refresh_tool_window_content(content, cx);
+        }
+        self.save_tool_window_layout();
+        cx.notify();
+    }
+
+    fn reveal_bottom_tool_window(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.contributions.tool_windows.contains(id) {
+            return;
+        }
+        self.layout.show(&self.contributions, id, true);
+        self.auxiliary_view = None;
+        match id {
+            "terminal" => {
+                self.ensure_terminal(window, cx);
+                self.bottom_mode = BottomMode::Terminal;
+            }
+            "build" => {
+                if self.build_model.is_none() {
+                    self.refresh_build(cx);
+                }
+                self.bottom_mode = BottomMode::Build;
+            }
+            "debug" => {
+                if self.debug_attachables.is_empty() {
+                    self.refresh_debug(cx);
+                }
+                self.bottom_mode = BottomMode::Debug;
+            }
+            "run" => self.bottom_mode = BottomMode::Run,
+            _ => {}
+        }
+        if let Some(content) = content_for_tool_window(id) {
+            self.refresh_tool_window_content(content, cx);
+        }
+        self.save_tool_window_layout();
+        cx.notify();
+    }
+
+    fn save_tool_window_layout(&self) {
+        let Some(parent) = self.layout_path.parent() else {
+            return;
+        };
+        if let Err(error) = std::fs::create_dir_all(parent) {
+            eprintln!("WORKBENCH_LAYOUT_MKDIR_ERROR {error:#}");
+            return;
+        }
+        let snapshot = self.layout.snapshot_filtered(&self.contributions);
+        let text = match serde_json::to_string_pretty(&snapshot) {
+            Ok(text) => text,
+            Err(error) => {
+                eprintln!("WORKBENCH_LAYOUT_SERIALIZE_ERROR {error:#}");
+                return;
+            }
+        };
+        let temporary = self.layout_path.with_extension("json.tmp");
+        if let Err(error) = std::fs::write(&temporary, text)
+            .and_then(|_| std::fs::rename(&temporary, &self.layout_path))
+        {
+            eprintln!("WORKBENCH_LAYOUT_WRITE_ERROR {error:#}");
+        }
+    }
+
+    fn tool_window_badge(&self, id: &str) -> Option<String> {
+        match id {
+            "commit" if !self.git_status.is_empty() => Some(self.git_status.len().to_string()),
+            "problems" if !self.problems.is_empty() => Some(self.problems.len().to_string()),
+            "todo" if !self.todo_items.is_empty() => Some(if self.todo_items.len() > 99 {
+                "99+".to_string()
+            } else {
+                self.todo_items.len().to_string()
+            }),
+            _ => None,
+        }
+    }
+
+    fn tab_label_color(&self, path: &std::path::Path) -> gpui::Hsla {
+        let changed = self.git_status.iter().any(|status| {
+            status.path.0 == path
+                && [status.staged, status.unstaged]
+                    .into_iter()
+                    .flatten()
+                    .any(|change| {
+                        matches!(
+                            change,
+                            ide_vcs::ChangeKind::Modified
+                                | ide_vcs::ChangeKind::Added
+                                | ide_vcs::ChangeKind::Renamed
+                        )
+                    })
+        });
+        if changed {
+            self.theme.accent
+        } else {
+            self.theme.text
+        }
+    }
+
+    fn render_tool_window_content(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let Some(content) = content_for_tool_window(id) else {
+            return self.render_unimplemented_tool_window(id).into_any_element();
+        };
+        match content {
+            ToolWindowContent::Project => self.render_project(window, cx).into_any_element(),
+            ToolWindowContent::Structure => self.render_outline(window, cx).into_any_element(),
+            ToolWindowContent::Bookmarks => self.render_bookmarks(cx).into_any_element(),
+            ToolWindowContent::Find => self.render_search_panel(cx).into_any_element(),
+            ToolWindowContent::Problems => self.render_problems(window, cx).into_any_element(),
+            ToolWindowContent::Commit => self.render_git_panel(cx).into_any_element(),
+            ToolWindowContent::Git => self.render_git_log(cx).into_any_element(),
+            ToolWindowContent::Coverage => self.render_coverage(cx).into_any_element(),
+            ToolWindowContent::Profiler => self.render_profiler(cx).into_any_element(),
+            ToolWindowContent::Duplicates => {
+                self.analysis_tab = AnalysisTab::Duplicates;
+                self.render_analysis(cx)
+            }
+            ToolWindowContent::Logcat => self.render_logcat(cx).into_any_element(),
+            ToolWindowContent::Todo => self.render_todo(cx).into_any_element(),
+            ToolWindowContent::Services => self.render_services(cx).into_any_element(),
+            ToolWindowContent::PullRequests => self.render_github(cx).into_any_element(),
+            ToolWindowContent::Database => self.render_db(cx).into_any_element(),
+            ToolWindowContent::RemoteHost => self.render_remote(cx).into_any_element(),
+            ToolWindowContent::Agents => self.render_agents(cx).into_any_element(),
+            ToolWindowContent::Maven => self.render_dependencies(cx).into_any_element(),
+        }
+    }
+
+    fn render_auxiliary_content(
+        &mut self,
+        view: AuxiliaryView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        match view {
+            AuxiliaryView::Analysis => self.render_analysis(cx).into_any_element(),
+            AuxiliaryView::Heap => self.render_heap(cx).into_any_element(),
+            AuxiliaryView::Http => self.render_http(cx).into_any_element(),
+            AuxiliaryView::Mcp => self.render_mcp(cx).into_any_element(),
+            AuxiliaryView::Notebook => self.render_notebook(window, cx).into_any_element(),
+            AuxiliaryView::Plugins => self.render_plugins(cx).into_any_element(),
+            AuxiliaryView::Recent => self.render_recent(cx).into_any_element(),
+            AuxiliaryView::Scratch => self.render_scratch(cx).into_any_element(),
+            AuxiliaryView::Settings => self.render_settings(cx).into_any_element(),
+            AuxiliaryView::Tools => self.render_tools(cx).into_any_element(),
+        }
+    }
+
+    fn render_tool_window_island(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let theme = self.theme;
+        let metrics = Metrics::default();
+        let title = self
+            .contributions
+            .tool_windows
+            .get(id)
+            .map(|window| window.title.clone())
+            .unwrap_or_else(|| id.to_owned());
+        let anchor = self
+            .layout
+            .anchor_of(&self.contributions, id)
+            .unwrap_or(ToolWindowAnchor::Left);
+        let body = if id == "maven" {
+            self.render_openidea_maven(cx)
+        } else {
+            self.render_tool_window_content(id, window, cx)
+        };
+        div()
+            .size_full()
+            .bg(theme.panel)
+            .rounded(px(metrics.island_radius))
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .h(px(metrics.header))
+                    .flex_none()
+                    .pl(px(12.))
+                    .pr(px(8.))
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .text_size(px(metrics.font_ui_size))
+                    .text_color(theme.text)
+                    .child(title)
+                    .when(anchor != ToolWindowAnchor::Right, |header| {
+                        header.child(crate::ui::icons::icon("chevron_down", 12., theme.faint))
+                    }),
+            )
+            .child(div().flex_1().min_h(px(0.)).child(body))
+            .into_any_element()
+    }
+
+    fn render_unimplemented_tool_window(&self, id: &str) -> impl IntoElement {
+        let theme = self.theme;
+        let title = self
+            .contributions
+            .tool_windows
+            .get(id)
+            .map(|window| window.title.clone())
+            .unwrap_or_else(|| id.to_owned());
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap_2()
+            .p_3()
+            .text_size(px(11.))
+            .child(div().text_color(theme.text).child(title))
+            .child(div().text_color(theme.faint).child(format!(
+                "No native content adapter is implemented for `{id}`."
+            )))
+    }
+
+    fn render_auxiliary_overlay(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let Some(view) = self.auxiliary_view else {
+            return div().into_any_element();
+        };
+        let theme = self.theme;
+        let metrics = Metrics::default();
+        let title = view.title();
+        let body = self.render_auxiliary_content(view, window, cx);
+        div()
+            .absolute()
+            .top(px(48.))
+            .bottom(px(34.))
+            .left(px(48.))
+            .right(px(48.))
+            .flex()
+            .flex_col()
+            .rounded(px(metrics.island_radius))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.panel)
+            .shadow_lg()
+            .overflow_hidden()
+            .child(
+                div()
+                    .h(px(metrics.header))
+                    .flex_none()
+                    .px(px(12.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .text_size(px(metrics.font_ui_size))
+                    .text_color(theme.text)
+                    .child(title)
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .id("auxiliary-close")
+                            .size(px(22.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(metrics.radius_control))
+                            .cursor_pointer()
+                            .hover(|style| style.bg(theme.stripe_hover))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.auxiliary_view = None;
+                                cx.notify();
+                            }))
+                            .child(crate::ui::icons::icon("close", 12., theme.muted)),
+                    ),
+            )
+            .child(div().flex_1().min_h(px(0.)).child(body))
+            .into_any_element()
     }
 
     fn set_setting(&mut self, key: String, value: serde_json::Value, cx: &mut Context<Self>) {
@@ -2453,6 +3846,99 @@ impl Workbench {
         })
         .detach();
         cx.notify();
+    }
+
+    fn text_inputs(&self) -> Vec<Entity<TextInput>> {
+        vec![
+            self.save_as_input.clone(),
+            self.rename_input.clone(),
+            self.run_name_input.clone(),
+            self.run_command_input.clone(),
+            self.run_args_input.clone(),
+            self.run_cwd_input.clone(),
+            self.run_env_input.clone(),
+            self.search_input.clone(),
+            self.search_replace_input.clone(),
+            self.dependency_filter_input.clone(),
+            self.coverage_path_input.clone(),
+            self.git_message_input.clone(),
+            self.git_log_filter_input.clone(),
+            self.docker_pull_input.clone(),
+            self.github_dismiss_input.clone(),
+            self.github_comment_input.clone(),
+            self.github_reviewer_input.clone(),
+            self.heap_path_input.clone(),
+            self.profile_dir_input.clone(),
+            self.logcat_device_input.clone(),
+            self.logcat_filter_input.clone(),
+            self.scratch_name_input.clone(),
+            self.structural_pattern_input.clone(),
+            self.structural_replacement_input.clone(),
+            self.structural_language_input.clone(),
+            self.settings_filter_input.clone(),
+            self.setting_edit_input.clone(),
+            self.db_source_name_input.clone(),
+            self.db_source_file_input.clone(),
+            self.agent_prompt_input.clone(),
+            self.agent_answer_input.clone(),
+            self.mcp_name_input.clone(),
+            self.mcp_command_input.clone(),
+            self.mcp_args_input.clone(),
+            self.mcp_url_input.clone(),
+            self.fast_open_input.clone(),
+            self.command_palette_input.clone(),
+            self.search_everywhere_input.clone(),
+            self.symbol_input.clone(),
+            self.debug_eval_input.clone(),
+        ]
+    }
+
+    fn apply_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
+        self.theme = theme;
+        let zed_theme = match theme.mode {
+            ThemeMode::Light => "openidea-light",
+            ThemeMode::Dark => "openidea-dark",
+        };
+        if let Ok(editor_theme) = ThemeRegistry::global(cx).get(zed_theme) {
+            GlobalTheme::update_theme(cx, editor_theme);
+        }
+        for input in self.text_inputs() {
+            input.update(cx, |input, cx| {
+                input.set_colors(theme.text, theme.faint, theme.selection, theme.cursor, cx);
+            });
+        }
+        cx.notify();
+    }
+
+    fn toggle_theme(&mut self, cx: &mut Context<Self>) {
+        let mode = self.theme.mode.toggled();
+        self.apply_theme(Theme::for_mode(mode), cx);
+        self.settings_data.appearance.theme = match mode {
+            ThemeMode::Light => "light".into(),
+            ThemeMode::Dark => "dark".into(),
+        };
+        self.settings_status = format!("Updated appearance.theme to {}", mode.name()).into();
+        cx.notify();
+        let host = self.host.clone();
+        let value = serde_json::Value::String(match mode {
+            ThemeMode::Light => "light".into(),
+            ThemeMode::Dark => "dark".into(),
+        });
+        cx.spawn(async move |this, cx| {
+            let result = host.set_setting("appearance.theme".into(), value).await;
+            this.update(cx, |app, cx| {
+                match result {
+                    Ok(settings) => app.settings_data = settings,
+                    Err(error) => {
+                        app.settings_status =
+                            format!("Theme update failed: {}", error.message).into();
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn open_setting_editor(
@@ -2530,6 +4016,9 @@ impl Workbench {
                             let count = items.len();
                             app.outline = items;
                             app.outline_status = format!("{count} top-level items").into();
+                            if app.active == Some(doc) {
+                                app.refresh_code_vision(doc, cx);
+                            }
                         }
                         Err(error) => {
                             app.outline.clear();
@@ -2546,6 +4035,229 @@ impl Workbench {
         })
         .detach();
         cx.notify();
+    }
+
+    fn code_vision_target(&self, doc: DocId, cx: &Context<Self>) -> Option<CodeVisionTarget> {
+        fn visit<'a>(items: &'a [OutlineItem], best: &mut Option<&'a OutlineItem>) {
+            for item in items {
+                let is_symbol = matches!(
+                    item.kind,
+                    SymbolKind::Class
+                        | SymbolKind::Interface
+                        | SymbolKind::Struct
+                        | SymbolKind::Enum
+                        | SymbolKind::Trait
+                        | SymbolKind::Function
+                        | SymbolKind::Method
+                        | SymbolKind::Constructor
+                        | SymbolKind::TypeAlias
+                        | SymbolKind::Macro
+                );
+                if is_symbol
+                    && best.is_none_or(|current| {
+                        (
+                            item.selection_range.start.line,
+                            item.selection_range.start.col,
+                        ) < (
+                            current.selection_range.start.line,
+                            current.selection_range.start.col,
+                        )
+                    })
+                {
+                    *best = Some(item);
+                }
+                visit(&item.children, best);
+            }
+        }
+        let mut target = None;
+        visit(&self.outline, &mut target);
+        let target = target?;
+        if target.name.starts_with('<') || target.name.ends_with(" callback") {
+            return None;
+        }
+        let document = self.documents.get(&doc)?;
+        let text = document.buffer.read(cx).text_snapshot().text();
+        let lines = text.lines().collect::<Vec<_>>();
+        let mut anchor = target.selection_range.start.line as usize;
+        for _ in 0..50 {
+            if anchor == 0 {
+                break;
+            }
+            let previous = lines.get(anchor - 1).map_or("", |line| line.trim_start());
+            let belongs_to_declaration = previous.starts_with("#![")
+                || previous.starts_with('#')
+                || previous.starts_with('@')
+                || previous.starts_with("///")
+                || previous.starts_with("//!")
+                || previous.starts_with("/**")
+                || previous.starts_with("*/")
+                || (previous.starts_with('*')
+                    && !previous.chars().nth(1).is_some_and(char::is_alphanumeric));
+            if !belongs_to_declaration {
+                break;
+            }
+            anchor -= 1;
+        }
+        Some(CodeVisionTarget {
+            line: target.selection_range.start.line,
+            column: target.selection_range.start.col,
+            anchor_row: anchor as u32,
+            start_line: target.range.start.line,
+            end_line: target.range.end.line,
+        })
+    }
+
+    fn refresh_code_vision(&mut self, doc: DocId, cx: &mut Context<Self>) {
+        let key = (doc, false);
+        if self.code_vision.contains_key(&key) {
+            self.install_code_vision_block(key, cx);
+            return;
+        }
+        let Some(document) = self.documents.get(&doc) else {
+            return;
+        };
+        if document
+            .path
+            .extension()
+            .is_none_or(|extension| extension != "java")
+        {
+            return;
+        }
+        let Some(target) = self.code_vision_target(doc, cx) else {
+            return;
+        };
+        let path = document.path.clone();
+        let text = document.buffer.read(cx).text_snapshot().text();
+        let host = self.host.clone();
+        cx.spawn(async move |this, cx| {
+            let usages = host
+                .lsp_references_with_declaration(
+                    doc,
+                    ide_core::Pos::new(target.line, target.column),
+                    false,
+                )
+                .await
+                .map(|locations| locations.len())
+                .unwrap_or(0);
+            let blame = host.blame(path, Some(text)).await.unwrap_or_default();
+            let (author, author_date) =
+                code_vision_author(&blame, target.start_line, target.end_line);
+            this.update(cx, |app, cx| {
+                if !app.documents.contains_key(&doc)
+                    || !app.editors.contains_key(&(doc, false))
+                    || (usages == 0 && author.is_none())
+                {
+                    return;
+                }
+                app.code_vision.insert(
+                    (doc, false),
+                    CodeVisionLens {
+                        anchor_row: target.anchor_row,
+                        line: target.line,
+                        column: target.column,
+                        usages,
+                        author,
+                        author_date,
+                    },
+                );
+                app.install_code_vision_block((doc, false), cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn install_code_vision_block(&mut self, key: (DocId, bool), cx: &mut Context<Self>) {
+        let Some(lens) = self.code_vision.get(&key).cloned() else {
+            return;
+        };
+        let Some(editor) = self.editors.get(&key).cloned() else {
+            return;
+        };
+        if let Some(blocks) = self.code_vision_blocks.remove(&key) {
+            let blocks = blocks.into_iter().collect::<collections::HashSet<_>>();
+            editor.update(cx, |editor, cx| {
+                editor.remove_blocks(blocks, None, cx);
+            });
+        }
+        let snapshot = editor.read(cx).buffer().read(cx).snapshot(cx);
+        if lens.anchor_row >= snapshot.max_point().row {
+            return;
+        }
+        let anchor = snapshot.anchor_before(TextPoint::new(lens.anchor_row, 0));
+        let theme = self.theme;
+        let title = if lens.usages == 0 {
+            "no usages".to_owned()
+        } else if lens.usages == 1 {
+            "1 usage".to_owned()
+        } else {
+            format!("{} usages", lens.usages)
+        };
+        let app_handle = cx.entity().downgrade();
+        let render: editor::display_map::RenderBlock = Arc::new(move |cx| {
+            let line = lens.line;
+            let column = lens.column;
+            let app = app_handle.clone();
+            div()
+                .id(cx.block_id)
+                .h(px(16.))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(12.))
+                .font_family("Inter Variable")
+                .text_size(px(12.))
+                .text_color(theme.inlay)
+                .child(
+                    div()
+                        .id(("code-vision-usages", line))
+                        .cursor_pointer()
+                        .hover(|style| style.text_color(theme.text))
+                        .on_click(move |_, window, cx| {
+                            app.update(cx, |app, cx| {
+                                if let Some(doc) = app.active {
+                                    app.goto_position(doc, line, column, window, cx);
+                                    app.find_usages_at(doc, ide_core::Pos::new(line, column), cx);
+                                }
+                            })
+                            .ok();
+                        })
+                        .child(title.clone()),
+                )
+                .when_some(lens.author.clone(), |row, author| {
+                    row.child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(4.))
+                            .child(crate::ui::icons::icon("author", 10., theme.inlay))
+                            .child(div().child(format!(
+                                "{}{}",
+                                author,
+                                lens.author_date
+                                    .as_deref()
+                                    .map(|date| format!(" {date}"))
+                                    .unwrap_or_default()
+                            ))),
+                    )
+                })
+                .into_any_element()
+        });
+        let blocks = editor.update(cx, |editor, cx| {
+            editor.insert_blocks(
+                [BlockProperties {
+                    placement: BlockPlacement::Above(anchor),
+                    height: Some(1),
+                    style: BlockStyle::Spacer,
+                    render,
+                    priority: 0,
+                }],
+                None,
+                cx,
+            )
+        });
+        self.code_vision_blocks.insert(key, blocks);
     }
 
     fn refresh_http(&mut self, cx: &mut Context<Self>) {
@@ -5719,6 +7431,31 @@ impl Workbench {
         cx.notify();
     }
 
+    fn goto_position_without_scroll(
+        &mut self,
+        doc: DocId,
+        line: u32,
+        column: u32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.activate(doc, cx);
+        let Some(editor) = self.ensure_editor(doc, false, window, cx) else {
+            return;
+        };
+        let multi_buffer = editor.read(cx).buffer().clone();
+        let snapshot = multi_buffer.read(cx).snapshot(cx);
+        let anchor = snapshot.anchor_before(TextPoint::new(line, column));
+        editor.update(cx, |editor, cx| {
+            editor.change_selections(SelectionEffects::no_scroll(), window, cx, |selection| {
+                selection.select_ranges([anchor..anchor]);
+            });
+        });
+        let focus = editor.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
     fn open_or_goto(
         &mut self,
         path: PathBuf,
@@ -5752,7 +7489,8 @@ impl Workbench {
         }
         let document = self.documents.get(&doc)?;
         let buffer = document.buffer.clone();
-        let editor = cx.new(|cx| Editor::for_buffer(buffer, None, window, cx));
+        let path = document.path.clone();
+        let editor = cx.new(|cx| Editor::for_buffer(buffer.clone(), None, window, cx));
         let lsp = Arc::new(DocumentLsp::new(
             self.host.clone(),
             doc,
@@ -5766,10 +7504,102 @@ impl Workbench {
                 .set_semantics_provider(Some(Rc::new(OpenIdeaSemanticsProvider::new(lsp.clone()))));
             editor.set_code_action_provider(Some(Rc::new(OpenIdeaCodeActionProvider::new(lsp))));
         });
+        Self::fold_java_imports(&editor, &path, &buffer, self.theme, window, cx);
         self.editors.insert((doc, secondary), editor.clone());
         self.apply_gutter_markers_to_open_editors(cx);
         self.apply_color_preview_for_doc(doc, cx);
         Some(editor)
+    }
+
+    fn fold_java_imports(
+        editor: &Entity<Editor>,
+        path: &std::path::Path,
+        buffer: &Entity<Buffer>,
+        theme: Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if path.extension().is_none_or(|extension| extension != "java") {
+            return;
+        }
+        let text = buffer.read(cx).text_snapshot().text();
+        let mut first = None;
+        let mut last = None;
+        let mut saw_import = false;
+        for (row, line) in text.lines().enumerate() {
+            let line = line.trim_start();
+            if line.starts_with("import ") {
+                first.get_or_insert(row);
+                last = Some(row);
+                saw_import = true;
+            } else if saw_import && !line.is_empty() {
+                break;
+            }
+        }
+        let (Some(first), Some(last)) = (first, last) else {
+            return;
+        };
+        if last <= first {
+            return;
+        }
+        let snapshot = editor.read(cx).buffer().read(cx).snapshot(cx);
+        let start = snapshot.point_to_offset(TextPoint::new(first as u32, 0));
+        let last_len = text.lines().nth(last).map(str::len).unwrap_or_default();
+        let end = snapshot.point_to_offset(TextPoint::new(last as u32, last_len as u32));
+        let first_import = text
+            .lines()
+            .nth(first)
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_owned();
+        let import_rest = first_import
+            .strip_prefix("import ")
+            .unwrap_or(first_import.as_str())
+            .trim_end_matches(';')
+            .to_owned();
+        let keyword_color = theme.syntax.keyword;
+        let namespace_color = theme.syntax.namespace;
+        let badge_background = theme.file_test_tint;
+        let badge_text = theme.success;
+        let placeholder = editor::display_map::FoldPlaceholder {
+            render: Arc::new(move |fold_id, _, _| {
+                div()
+                    .id(fold_id)
+                    .h(px(22.))
+                    .flex()
+                    .items_center()
+                    .font_family("JetBrains Mono")
+                    .text_size(px(13.))
+                    .whitespace_nowrap()
+                    .child(div().text_color(keyword_color).child("import"))
+                    .child(" ")
+                    .child(div().text_color(namespace_color).child(import_rest.clone()))
+                    .child(div().text_color(theme.text).child(";"))
+                    .child(
+                        div()
+                            .ml(px(4.))
+                            .px(px(4.))
+                            .rounded(px(3.))
+                            .bg(badge_background)
+                            .text_size(px(10.))
+                            .text_color(badge_text)
+                            .child("..."),
+                    )
+                    .into_any_element()
+            }),
+            constrain_width: false,
+            merge_adjacent: true,
+            type_tag: None,
+            collapsed_text: Some(format!("{first_import} …").into()),
+        };
+        editor.update(cx, |editor, cx| {
+            editor.fold_creases(
+                vec![editor::display_map::Crease::simple(start..end, placeholder)],
+                false,
+                window,
+                cx,
+            );
+        });
     }
 
     fn close_tab(&mut self, doc: DocId, cx: &mut Context<Self>) {
@@ -5783,10 +7613,17 @@ impl Workbench {
         let was_active = self.active == Some(doc);
         self.order.remove(position);
         self.subscriptions.remove(&doc);
+        self.code_vision.remove(&(doc, false));
+        self.code_vision.remove(&(doc, true));
+        self.code_vision_blocks.remove(&(doc, false));
+        self.code_vision_blocks.remove(&(doc, true));
         self.documents.remove(&doc);
         self.editors.remove(&(doc, false));
         self.editors.remove(&(doc, true));
         if let Some(path) = path {
+            self.closed_tabs.retain(|closed| closed != &path);
+            self.closed_tabs.push(path.clone());
+            self.closed_tabs.truncate(20);
             self.store.release(&DocumentKey::Path(path.clone()));
             let _ = self.host.close_document(doc);
             if self.split && self.order.is_empty() {
@@ -5802,8 +7639,43 @@ impl Workbench {
         cx.notify();
     }
 
+    fn close_other_tabs(&mut self, cx: &mut Context<Self>) {
+        let Some(active) = self.active else {
+            return;
+        };
+        for doc in self.order.clone() {
+            if doc != active {
+                self.close_tab(doc, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn close_all_tabs(&mut self, cx: &mut Context<Self>) {
+        for doc in self.order.clone() {
+            self.close_tab(doc, cx);
+        }
+        cx.notify();
+    }
+
+    fn activate_adjacent_tab(&mut self, delta: i32, cx: &mut Context<Self>) {
+        let Some(active) = self.active else {
+            return;
+        };
+        let Some(index) = self.order.iter().position(|doc| *doc == active) else {
+            return;
+        };
+        let next = (index as i32 + delta).rem_euclid(self.order.len() as i32) as usize;
+        if let Some(doc) = self.order.get(next).copied() {
+            self.activate(doc, cx);
+        }
+    }
+
     fn toggle_split(&mut self, cx: &mut Context<Self>) {
         self.split = !self.split;
+        if self.split {
+            self.split_vertical = false;
+        }
         cx.notify();
     }
 
@@ -5855,6 +7727,9 @@ impl Workbench {
     fn toggle_quick_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.fast_open = !self.fast_open;
         if self.fast_open {
+            self.command_palette = false;
+            self.search_everywhere = false;
+            self.symbol_search = false;
             self.fast_open_selected = 0;
             let focus = self.fast_open_input.read(cx).focus_handle(cx);
             window.focus(&focus, cx);
@@ -5916,6 +7791,8 @@ impl Workbench {
         if self.symbol_search {
             self.command_palette = false;
             self.fast_open = false;
+            self.search_everywhere = false;
+            self.symbol_filter = ide_index::SymbolFilter::All;
             self.symbol_selected = 0;
             let focus = self.symbol_input.read(cx).focus_handle(cx);
             window.focus(&focus, cx);
@@ -5932,10 +7809,9 @@ impl Workbench {
             return;
         }
         let host = self.host.clone();
+        let filter = self.symbol_filter;
         cx.spawn(async move |this, cx| {
-            let result = host
-                .find_symbols(query.clone(), ide_index::SymbolFilter::All, 60)
-                .await;
+            let result = host.find_symbols(query.clone(), filter, 60).await;
             let handle = this
                 .update(cx, |app, cx| {
                     if !app.symbol_search || app.symbol_input.read(cx).content() != query {
@@ -6005,6 +7881,10 @@ impl Workbench {
             editor.selections.newest_adjusted(&snapshot).head()
         });
         let pos = ide_core::Pos::new(point.row, point.column);
+        self.find_usages_at(doc, pos, cx);
+    }
+
+    fn find_usages_at(&mut self, doc: DocId, pos: ide_core::Pos, cx: &mut Context<Self>) {
         let host = self.host.clone();
         self.references_open = true;
         self.references.clear();
@@ -6081,7 +7961,7 @@ impl Workbench {
                 self.bookmarks_status = format!("Bookmark save failed: {error}").into();
             }
         }
-        if self.sidebar_mode == SidebarMode::Bookmarks {
+        if self.layout.is_visible(&self.contributions, "bookmarks") {
             self.bookmarks_status = format!("{} bookmarks", self.bookmarks.len()).into();
         }
         self.apply_gutter_markers_to_open_editors(cx);
@@ -6105,17 +7985,646 @@ impl Workbench {
 
     fn filtered_commands(&self) -> Vec<Command> {
         let query = self.command_palette_query.to_lowercase();
-        Command::ALL
+        let mut commands: Vec<_> = Command::ALL
             .iter()
             .copied()
-            .filter(|command| command.matches(&query))
+            .filter(|command| {
+                command
+                    .action_key()
+                    .and_then(|id| self.contributions.actions.get(&id))
+                    .is_some_and(|action| action_matches(action, &query))
+            })
+            .collect();
+        commands.sort_by(|left, right| {
+            let left = left
+                .action_key()
+                .and_then(|id| self.contributions.actions.get(&id));
+            let right = right
+                .action_key()
+                .and_then(|id| self.contributions.actions.get(&id));
+            left.and_then(|action| action.category.as_deref())
+                .unwrap_or("")
+                .cmp(
+                    right
+                        .and_then(|action| action.category.as_deref())
+                        .unwrap_or(""),
+                )
+                .then_with(|| {
+                    left.map(|action| action.title.as_str())
+                        .unwrap_or("")
+                        .cmp(right.map(|action| action.title.as_str()).unwrap_or(""))
+                })
+        });
+        commands
+    }
+
+    fn action_for_command(
+        &self,
+        command: Command,
+    ) -> Option<&rustidea_design::workbench::ActionContribution> {
+        command
+            .action_key()
+            .and_then(|id| self.contributions.actions.get(&id))
+    }
+
+    fn command_for_action_id(&self, id: &str) -> Option<Command> {
+        if let Some(window) = id.strip_prefix("toolwindow.") {
+            Command::ALL
+                .iter()
+                .copied()
+                .find(|command| command.tool_window_id() == Some(window))
+        } else {
+            Command::ALL
+                .iter()
+                .copied()
+                .find(|command| command.action_id() == Some(id))
+        }
+    }
+
+    fn action_has_native_handler(&self, id: &str) -> bool {
+        if let Some(window) = id.strip_prefix("toolwindow.") {
+            return self.contributions.tool_windows.contains(window);
+        }
+        matches!(
+            id,
+            "file.saveAll"
+                | "editor.closeAllTabs"
+                | "editor.closeOtherTabs"
+                | "editor.nextTab"
+                | "editor.previousTab"
+                | "navigate.recentFiles"
+                | "debug.showToolWindow"
+                | "db.showToolWindow"
+                | "graphql.showToolWindow"
+                | "agents.showToolWindow"
+                | "github.pullRequest.showInToolWindow"
+                | "http.showToolWindow"
+                | "settings.keymap"
+                | "settings.appearance"
+                | "plugins.settings"
+                | "file.closeProject"
+                | "editor.copyPath"
+                | "editor.reopenClosedTab"
+                | "editor.splitRight"
+                | "editor.splitDown"
+                | "editor.unsplit"
+                | "editor.unsplitAll"
+                | "editor.changeSplitOrientation"
+                | "view.toggleTheme"
+                | "analyze.locateDuplicates"
+                | "code.commentLine"
+                | "code.commentBlock"
+                | "code.deleteLine"
+                | "code.duplicateLine"
+                | "code.moveLineUp"
+                | "code.moveLineDown"
+                | "code.foldToggle"
+                | "code.foldAll"
+                | "code.unfoldAll"
+                | "file.settings"
+                | "settings.open"
+                | "file.newScratchFile"
+                | "run.run"
+                | "run.chooseConfig"
+                | "build.buildProject"
+                | "build.rebuildProject"
+        ) || self.command_for_action_id(id).is_some()
+    }
+
+    fn open_search_everywhere(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search_everywhere = true;
+        self.command_palette = false;
+        self.fast_open = false;
+        self.symbol_search = false;
+        self.search_everywhere_tab = SearchEverywhereTab::All;
+        self.search_everywhere_query.clear();
+        self.search_everywhere_entries.clear();
+        self.search_everywhere_selected = 0;
+        self.search_everywhere_status = "Type to search".into();
+        self.search_everywhere_generation = self.search_everywhere_generation.wrapping_add(1);
+        self.search_everywhere_input
+            .update(cx, |input, cx| input.set_content("", cx));
+        let focus = self.search_everywhere_input.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
+    fn open_search_everywhere_with_tab(
+        &mut self,
+        tab: SearchEverywhereTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_search_everywhere(window, cx);
+        self.search_everywhere_tab = tab;
+        self.search_everywhere_status = tab.hint().into();
+        self.search_everywhere_search(cx);
+        cx.notify();
+    }
+
+    fn set_search_everywhere_tab(
+        &mut self,
+        tab: SearchEverywhereTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.search_everywhere_tab == tab {
+            return;
+        }
+        self.search_everywhere_tab = tab;
+        self.search_everywhere_selected = 0;
+        self.search_everywhere_entries.clear();
+        self.search_everywhere_status = tab.hint().into();
+        let focus = self.search_everywhere_input.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        self.search_everywhere_search(cx);
+        cx.notify();
+    }
+
+    fn cycle_search_everywhere_tab(
+        &mut self,
+        delta: i32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.search_everywhere {
+            return;
+        }
+        let tabs = [
+            SearchEverywhereTab::All,
+            SearchEverywhereTab::Classes,
+            SearchEverywhereTab::Files,
+            SearchEverywhereTab::Symbols,
+            SearchEverywhereTab::Actions,
+            SearchEverywhereTab::Text,
+        ];
+        let current = tabs
+            .iter()
+            .position(|tab| *tab == self.search_everywhere_tab)
+            .unwrap_or(0) as i32;
+        let next = (current + delta).rem_euclid(tabs.len() as i32) as usize;
+        self.set_search_everywhere_tab(tabs[next], window, cx);
+    }
+
+    fn search_everywhere_action_entries(&self, query: &str) -> Vec<SearchEverywhereEntry> {
+        let mut entries = Vec::new();
+        for action in self.contributions.actions.values() {
+            if action.hidden || !action_matches(action, query) {
+                continue;
+            }
+            entries.push(SearchEverywhereEntry::Action {
+                id: action.id.clone(),
+                title: action.title.clone(),
+                category: action.category.clone().unwrap_or_default(),
+                keybinding: action.keybinding.clone(),
+                icon: action.icon.clone(),
+            });
+        }
+        entries.sort_by(|left, right| {
+            let (
+                SearchEverywhereEntry::Action {
+                    title: left_title,
+                    category: left_category,
+                    ..
+                },
+                SearchEverywhereEntry::Action {
+                    title: right_title,
+                    category: right_category,
+                    ..
+                },
+            ) = (left, right)
+            else {
+                return std::cmp::Ordering::Equal;
+            };
+            left_category
+                .cmp(right_category)
+                .then_with(|| left_title.cmp(right_title))
+        });
+        entries
+    }
+
+    fn handle_search_everywhere_query(&mut self, query: String, cx: &mut Context<Self>) {
+        if let Some(ParsedSearchCommand::Run(tab, rest)) = parse_search_everywhere_command(&query) {
+            self.search_everywhere_tab = tab;
+            self.search_everywhere_input
+                .update(cx, |input, cx| input.set_content(rest.clone(), cx));
+            self.search_everywhere_query = rest;
+        } else {
+            self.search_everywhere_query = query;
+        }
+        self.search_everywhere_selected = 0;
+        self.search_everywhere_search(cx);
+    }
+
+    fn recent_action_entries(&self) -> Vec<SearchEverywhereEntry> {
+        self.recent_actions
+            .iter()
+            .filter_map(|id| {
+                let action = self.contributions.actions.get(id)?;
+                Some(SearchEverywhereEntry::Action {
+                    id: action.id.clone(),
+                    title: action.title.clone(),
+                    category: action.category.clone().unwrap_or_default(),
+                    keybinding: action.keybinding.clone(),
+                    icon: action.icon.clone(),
+                })
+            })
+            .take(15)
             .collect()
+    }
+
+    fn recent_file_entries(&self) -> Vec<SearchEverywhereEntry> {
+        self.recent_files
+            .iter()
+            .take(15)
+            .map(|path| {
+                let rel_path = path
+                    .strip_prefix(&self.root)
+                    .unwrap_or(path)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                SearchEverywhereEntry::File(ide_index::FileMatch {
+                    path: ide_core::IpcPath(path.clone()),
+                    rel_path,
+                    score: 0,
+                    indices: Vec::new(),
+                })
+            })
+            .collect()
+    }
+
+    fn outside_project_file_entries(&self, query: &str) -> Vec<SearchEverywhereEntry> {
+        self.recent_files
+            .iter()
+            .filter(|path| !path.starts_with(&self.root))
+            .filter(|path| {
+                let name = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or_default();
+                basic_name_match_weight(name, query) > 0
+            })
+            .take(6)
+            .map(|path| {
+                SearchEverywhereEntry::File(ide_index::FileMatch {
+                    path: ide_core::IpcPath(path.clone()),
+                    rel_path: path.to_string_lossy().replace('\\', "/"),
+                    score: 0,
+                    indices: Vec::new(),
+                })
+            })
+            .collect()
+    }
+
+    fn search_everywhere_search(&mut self, cx: &mut Context<Self>) {
+        let query = self.search_everywhere_query.trim().to_owned();
+        let tab = self.search_everywhere_tab;
+        let generation = self.search_everywhere_generation.wrapping_add(1);
+        self.search_everywhere_generation = generation;
+
+        if let Some(ParsedSearchCommand::List(commands)) =
+            parse_search_everywhere_command(&self.search_everywhere_query)
+        {
+            self.search_everywhere_entries = commands
+                .into_iter()
+                .map(|(tab, name, label)| SearchEverywhereEntry::Command { tab, name, label })
+                .collect();
+            self.search_everywhere_status =
+                format!("{} commands", self.search_everywhere_entries.len()).into();
+            cx.notify();
+            return;
+        }
+        if tab == SearchEverywhereTab::Actions && !query.is_empty() {
+            self.search_everywhere_entries = self.search_everywhere_action_entries(&query);
+            self.search_everywhere_status = if self.search_everywhere_entries.is_empty() {
+                "No matching actions".into()
+            } else {
+                format!("{} actions", self.search_everywhere_entries.len()).into()
+            };
+            cx.notify();
+            return;
+        }
+        if query.is_empty() {
+            match tab {
+                SearchEverywhereTab::All => {
+                    let files = self.recent_file_entries();
+                    let actions = self.recent_action_entries();
+                    let count = files.len() + actions.len();
+                    self.search_everywhere_entries = files.into_iter().chain(actions).collect();
+                    self.search_everywhere_status = if count == 0 {
+                        tab.hint().into()
+                    } else {
+                        format!("{count} recent items").into()
+                    };
+                }
+                SearchEverywhereTab::Files => {
+                    self.search_everywhere_entries = self.recent_file_entries();
+                    self.search_everywhere_status =
+                        format!("{} recent files", self.search_everywhere_entries.len()).into();
+                }
+                SearchEverywhereTab::Actions => {
+                    self.search_everywhere_entries = self.recent_action_entries();
+                    self.search_everywhere_status =
+                        format!("{} recent actions", self.search_everywhere_entries.len()).into();
+                }
+                _ => {
+                    self.search_everywhere_entries.clear();
+                    self.search_everywhere_status = tab.hint().into();
+                }
+            }
+            cx.notify();
+            return;
+        }
+
+        self.search_everywhere_entries.clear();
+        self.search_everywhere_status = format!("Searching for {query}…").into();
+        let host = self.host.clone();
+        if tab == SearchEverywhereTab::Text {
+            let search_query = build_search_query(query.clone(), false, false, false);
+            let (event_tx, mut event_rx) = tokio::sync::mpsc::unbounded_channel();
+            let emit: ide_host::ops::Emit<ide_host::ops::search::SearchEvent> =
+                Arc::new(move |event| {
+                    let _ = event_tx.send(event);
+                });
+            cx.spawn(async move |this, cx| {
+                if let Err(error) = host.start_search(search_query, emit).await {
+                    let handle = this
+                        .update(cx, |app, cx| {
+                            app.search_everywhere_status =
+                                format!("Search failed: {}", error.message).into();
+                            cx.notify();
+                            app.window_handle
+                        })
+                        .ok()
+                        .flatten();
+                    refresh_window(handle, cx);
+                    return;
+                }
+                while let Some(event) = event_rx.recv().await {
+                    let handle = this
+                        .update(cx, |app, cx| {
+                            if !app.search_everywhere
+                                || app.search_everywhere_generation != generation
+                                || app.search_everywhere_tab != SearchEverywhereTab::Text
+                                || app.search_everywhere_query.trim() != query
+                            {
+                                return app.window_handle;
+                            }
+                            match event {
+                                ide_host::ops::search::SearchEvent::File { file } => {
+                                    for matched in file.matches {
+                                        app.search_everywhere_entries.push(
+                                            SearchEverywhereEntry::Text {
+                                                path: file.path.0.clone(),
+                                                rel_path: file.rel_path.clone(),
+                                                line: matched.line,
+                                                column: matched
+                                                    .ranges
+                                                    .first()
+                                                    .map(|(start, _)| *start)
+                                                    .unwrap_or_default()
+                                                    + matched.text_offset,
+                                                text: matched.text,
+                                            },
+                                        );
+                                    }
+                                }
+                                ide_host::ops::search::SearchEvent::Done { summary } => {
+                                    app.search_everywhere_status = format!(
+                                        "{} files, {} matches",
+                                        summary.files, summary.matches
+                                    )
+                                    .into();
+                                }
+                            }
+                            cx.notify();
+                            app.window_handle
+                        })
+                        .ok()
+                        .flatten();
+                    refresh_window(handle, cx);
+                }
+            })
+            .detach();
+            return;
+        }
+
+        let tab_for_search = tab;
+        let outside_files = if self.search_everywhere_include_non_project {
+            self.outside_project_file_entries(&query)
+        } else {
+            Vec::new()
+        };
+        let all_actions = if tab_for_search == SearchEverywhereTab::All {
+            self.search_everywhere_action_entries(&query)
+        } else {
+            Vec::new()
+        };
+        cx.spawn(async move |this, cx| {
+            let result: Result<Vec<SearchEverywhereEntry>, String> = match tab_for_search {
+                SearchEverywhereTab::Files => host
+                    .find_files(query.clone(), 80)
+                    .await
+                    .map(|results| {
+                        let mut entries: Vec<_> = results
+                            .into_iter()
+                            .map(SearchEverywhereEntry::File)
+                            .collect();
+                        entries.extend(outside_files.clone());
+                        entries
+                    })
+                    .map_err(|error| error.message),
+                SearchEverywhereTab::Classes => host
+                    .find_symbols(query.clone(), ide_index::SymbolFilter::Types, 80)
+                    .await
+                    .map(|results| {
+                        results
+                            .into_iter()
+                            .map(SearchEverywhereEntry::Symbol)
+                            .collect()
+                    })
+                    .map_err(|error| error.message),
+                SearchEverywhereTab::Symbols => host
+                    .find_symbols(query.clone(), ide_index::SymbolFilter::All, 80)
+                    .await
+                    .map(|results| {
+                        results
+                            .into_iter()
+                            .map(SearchEverywhereEntry::Symbol)
+                            .collect()
+                    })
+                    .map_err(|error| error.message),
+                SearchEverywhereTab::All => {
+                    let (text_tx, mut text_rx) = tokio::sync::mpsc::unbounded_channel();
+                    let emit: ide_host::ops::Emit<ide_host::ops::search::SearchEvent> =
+                        Arc::new(move |event| {
+                            let _ = text_tx.send(event);
+                        });
+                    let mut text_entries = Vec::new();
+                    if host
+                        .start_search(build_search_query(query.clone(), false, false, false), emit)
+                        .await
+                        .is_ok()
+                    {
+                        while let Some(event) = text_rx.recv().await {
+                            match event {
+                                ide_host::ops::search::SearchEvent::File { file } => {
+                                    for matched in file.matches {
+                                        if text_entries.len() >= 6 {
+                                            break;
+                                        }
+                                        text_entries.push(SearchEverywhereEntry::Text {
+                                            path: file.path.0.clone(),
+                                            rel_path: file.rel_path.clone(),
+                                            line: matched.line,
+                                            column: matched
+                                                .ranges
+                                                .first()
+                                                .map(|(start, _)| *start)
+                                                .unwrap_or_default()
+                                                + matched.text_offset,
+                                            text: matched.text,
+                                        });
+                                    }
+                                }
+                                ide_host::ops::search::SearchEvent::Done { .. } => break,
+                            }
+                        }
+                    }
+                    let classes = host
+                        .find_symbols(query.clone(), ide_index::SymbolFilter::Types, 6)
+                        .await;
+                    let files = host.find_files(query.clone(), 6).await;
+                    let symbols = host
+                        .find_symbols(query.clone(), ide_index::SymbolFilter::All, 18)
+                        .await;
+                    match (classes, files, symbols) {
+                        (Ok(classes), Ok(files), Ok(symbols)) => {
+                            let classes: Vec<_> = classes
+                                .into_iter()
+                                .map(SearchEverywhereEntry::Symbol)
+                                .collect();
+                            let files: Vec<_> = files
+                                .into_iter()
+                                .map(SearchEverywhereEntry::File)
+                                .chain(outside_files.clone())
+                                .collect();
+                            let symbols: Vec<_> = symbols
+                                .into_iter()
+                                .filter(|symbol| !symbol.kind.is_type_like())
+                                .take(6)
+                                .map(SearchEverywhereEntry::Symbol)
+                                .collect();
+                            let actions = all_actions.into_iter().take(6).collect();
+                            Ok(mix_search_everywhere(
+                                classes,
+                                files,
+                                symbols,
+                                actions,
+                                text_entries,
+                                &query,
+                            ))
+                        }
+                        (Err(error), _, _) => Err(error.message),
+                        (_, Err(error), _) => Err(error.message),
+                        (_, _, Err(error)) => Err(error.message),
+                    }
+                }
+                _ => Ok(Vec::new()),
+            };
+            let handle = this
+                .update(cx, |app, cx| {
+                    if !app.search_everywhere
+                        || app.search_everywhere_generation != generation
+                        || app.search_everywhere_tab != tab_for_search
+                        || app.search_everywhere_query.trim() != query
+                    {
+                        return app.window_handle;
+                    }
+                    match result {
+                        Ok(entries) => {
+                            app.search_everywhere_status = if entries.is_empty() {
+                                "Nothing found".into()
+                            } else {
+                                format!("{} results", entries.len()).into()
+                            };
+                            app.search_everywhere_entries = entries;
+                            app.search_everywhere_selected = 0;
+                        }
+                        Err(error) => {
+                            app.search_everywhere_entries.clear();
+                            app.search_everywhere_status = format!("Search failed: {error}").into();
+                        }
+                    }
+                    cx.notify();
+                    app.window_handle
+                })
+                .ok()
+                .flatten();
+            refresh_window(handle, cx);
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn activate_search_everywhere(&mut self, cx: &mut Context<Self>) {
+        let Some(entry) = self
+            .search_everywhere_entries
+            .get(self.search_everywhere_selected)
+            .cloned()
+        else {
+            return;
+        };
+        match entry {
+            SearchEverywhereEntry::Command { tab, .. } => {
+                self.search_everywhere_tab = tab;
+                self.search_everywhere_query.clear();
+                self.search_everywhere_entries.clear();
+                self.search_everywhere_selected = 0;
+                self.search_everywhere_status = tab.hint().into();
+                self.search_everywhere_input
+                    .update(cx, |input, cx| input.set_content("", cx));
+                self.search_everywhere_search(cx);
+            }
+            SearchEverywhereEntry::Action { id, .. } => {
+                if !self.action_has_native_handler(&id) {
+                    self.search_everywhere_status =
+                        format!("Action {id} has no native handler").into();
+                    cx.notify();
+                    return;
+                }
+                self.search_everywhere = false;
+                self.pending_openidea_action = Some(id);
+            }
+            SearchEverywhereEntry::File(file) => {
+                self.search_everywhere = false;
+                self.open_path(file.path.0, cx);
+            }
+            SearchEverywhereEntry::Symbol(symbol) => {
+                self.search_everywhere = false;
+                self.schedule_goto(
+                    symbol.path.0,
+                    symbol.range.start.line,
+                    symbol.range.start.col,
+                    cx,
+                );
+            }
+            SearchEverywhereEntry::Text {
+                path, line, column, ..
+            } => {
+                self.search_everywhere = false;
+                self.schedule_goto(path, line, column, cx);
+            }
+        }
+        cx.notify();
     }
 
     fn toggle_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.command_palette = !self.command_palette;
         if self.command_palette {
             self.fast_open = false;
+            self.search_everywhere = false;
+            self.symbol_search = false;
             self.command_palette_query.clear();
             self.command_palette_selected = 0;
             self.command_palette_input
@@ -6136,11 +8645,342 @@ impl Workbench {
         cx.notify();
     }
 
+    fn dispatch_openidea_action(
+        &mut self,
+        id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.dispatch_openidea_action_with_arg(id, None, window, cx);
+    }
+
+    fn dispatch_openidea_action_with_arg(
+        &mut self,
+        id: String,
+        arg: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(window_id) = id.strip_prefix("toolwindow.")
+            && self.contributions.tool_windows.contains(window_id)
+        {
+            self.toggle_tool_window(window_id, window, cx);
+            return;
+        }
+        match id.as_str() {
+            "app.quit" => {
+                cx.quit();
+                return;
+            }
+            "file.openRecentProject" => {
+                if let Some(path) = arg.filter(|path| !path.is_empty()) {
+                    self.open_project_in_this_window(PathBuf::from(path), window, cx);
+                } else {
+                    self.status = "Open Recent menu item has no project path".into();
+                    cx.notify();
+                }
+                return;
+            }
+            "file.openProject" => {
+                self.choose_project(window, cx);
+                return;
+            }
+            "file.openFile" => {
+                self.choose_file(window, cx);
+                return;
+            }
+            "editor.copyPath" => {
+                if let Some(doc) = self.active
+                    && let Some(document) = self.documents.get(&doc)
+                {
+                    cx.write_to_clipboard(ClipboardItem::new_string(
+                        document.path.display().to_string(),
+                    ));
+                    self.status = "Copied path".into();
+                    cx.notify();
+                }
+                return;
+            }
+            "editor.reopenClosedTab" => {
+                if let Some(path) = self.closed_tabs.pop() {
+                    self.open_path(path, cx);
+                } else {
+                    self.status = "No closed tab to reopen".into();
+                    cx.notify();
+                }
+                return;
+            }
+            "view.toggleTheme" => {
+                self.toggle_theme(cx);
+                return;
+            }
+            "analyze.locateDuplicates" => {
+                self.show_tool_window("duplicates", cx);
+                return;
+            }
+            _ => {}
+        }
+        match id.as_str() {
+            "editor.splitRight" => {
+                self.split = true;
+                self.split_vertical = false;
+                cx.notify();
+                return;
+            }
+            "editor.splitDown" => {
+                self.split = true;
+                self.split_vertical = true;
+                cx.notify();
+                return;
+            }
+            "editor.unsplit" | "editor.unsplitAll" => {
+                self.split = false;
+                cx.notify();
+                return;
+            }
+            "editor.changeSplitOrientation" => {
+                if self.split {
+                    self.split_vertical = !self.split_vertical;
+                    cx.notify();
+                }
+                return;
+            }
+            _ => {}
+        }
+        if matches!(
+            id.as_str(),
+            "code.commentLine"
+                | "code.commentBlock"
+                | "code.deleteLine"
+                | "code.duplicateLine"
+                | "code.moveLineUp"
+                | "code.moveLineDown"
+                | "code.foldToggle"
+                | "code.foldAll"
+                | "code.unfoldAll"
+        ) && let Some(editor) = self
+            .active
+            .and_then(|doc| self.editors.get(&(doc, false)).cloned())
+        {
+            editor.update(cx, |editor, cx| match id.as_str() {
+                "code.commentLine" => {
+                    editor.toggle_comments(&ToggleComments::default(), window, cx);
+                }
+                "code.commentBlock" => {
+                    editor.toggle_block_comments(&ToggleBlockComments, window, cx);
+                }
+                "code.deleteLine" => editor.delete_line(&DeleteLine, window, cx),
+                "code.duplicateLine" => editor.duplicate_line_down(&DuplicateLineDown, window, cx),
+                "code.moveLineUp" => editor.move_line_up(&MoveLineUp, window, cx),
+                "code.moveLineDown" => editor.move_line_down(&MoveLineDown, window, cx),
+                "code.foldToggle" => editor.toggle_fold(&ToggleFold, window, cx),
+                "code.foldAll" => editor.fold_all(&FoldAll, window, cx),
+                "code.unfoldAll" => editor.unfold_all(&UnfoldAll, window, cx),
+                _ => {}
+            });
+            cx.notify();
+            return;
+        }
+        let command = match id.as_str() {
+            "file.saveAll" => Some(Command::Save),
+            "editor.closeAllTabs" => {
+                self.close_all_tabs(cx);
+                return;
+            }
+            "editor.closeOtherTabs" => {
+                self.close_other_tabs(cx);
+                return;
+            }
+            "editor.nextTab" => {
+                self.activate_adjacent_tab(1, cx);
+                return;
+            }
+            "editor.previousTab" => {
+                self.activate_adjacent_tab(-1, cx);
+                return;
+            }
+            "navigate.recentFiles" => {
+                self.show_auxiliary_view(AuxiliaryView::Recent, cx);
+                return;
+            }
+            "debug.showToolWindow" => {
+                self.show_tool_window("debug", cx);
+                return;
+            }
+            "db.showToolWindow" => {
+                self.show_tool_window("database", cx);
+                return;
+            }
+            "graphql.showToolWindow" => {
+                self.show_tool_window("graphql", cx);
+                return;
+            }
+            "agents.showToolWindow" => {
+                self.show_tool_window("agents", cx);
+                return;
+            }
+            "github.pullRequest.showInToolWindow" => {
+                self.show_tool_window("pullRequests", cx);
+                return;
+            }
+            "http.showToolWindow" => {
+                self.show_auxiliary_view(AuxiliaryView::Http, cx);
+                return;
+            }
+            "settings.keymap" | "settings.appearance" => {
+                self.show_auxiliary_view(AuxiliaryView::Settings, cx);
+                return;
+            }
+            "plugins.settings" => {
+                self.show_auxiliary_view(AuxiliaryView::Plugins, cx);
+                return;
+            }
+            "file.closeProject" => {
+                self.host.close_project();
+                window.set_window_title("Welcome to OpenIDEA");
+                let host = self.host.clone();
+                let language_registry = self.language_registry.clone();
+                let welcome = window.replace_root(cx, |window, cx| {
+                    crate::welcome::Welcome::new(host, language_registry, window, cx)
+                });
+                if let Some(handle) = window.window_handle().downcast() {
+                    welcome.update(cx, |welcome, _| welcome.set_window_handle(handle));
+                }
+                return;
+            }
+            "file.settings" | "settings.open" => Some(Command::ShowSettings),
+            "file.newScratchFile" => Some(Command::NewScratch),
+            "run.run" | "run.chooseConfig" => Some(Command::RunSelected),
+            "build.buildProject" => Some(Command::BuildProject),
+            "build.rebuildProject" => Some(Command::RebuildProject),
+            _ => self.command_for_action_id(&id),
+        };
+        if let Some(command) = command {
+            self.execute_command(command, window, cx);
+            return;
+        }
+        if let Some(action) = self.contributions.actions.get(&id) {
+            self.search_everywhere_status =
+                format!("{} ({}) has no native handler yet", action.title, action.id).into();
+        }
+        cx.notify();
+    }
+
+    fn open_project_in_this_window(
+        &mut self,
+        root: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(handle) = self.window_handle else {
+            self.status = "Window handle is unavailable".into();
+            cx.notify();
+            return;
+        };
+        self.host.close_project();
+        let host = self.host.clone();
+        let language_registry = self.language_registry.clone();
+        self.status = format!("Opening {}…", root.display()).into();
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = match host.open_project(&root).await {
+                Ok(project) => host
+                    .read_dir(&root)
+                    .await
+                    .map(|listing| (project, listing))
+                    .map_err(|error| error.message),
+                Err(error) => Err(error.message),
+            };
+            let update = handle.update(cx, |_, window, cx| match result {
+                Ok((project, root_listing)) => {
+                    window.set_window_title(&format!("{} – OpenIDEA", project.name));
+                    window.replace_root(cx, |window, cx| {
+                        Workbench::new(
+                            host.clone(),
+                            language_registry.clone(),
+                            root.clone(),
+                            InitialState {
+                                project,
+                                root_listing,
+                                documents: Vec::new(),
+                            },
+                            window,
+                            cx,
+                        )
+                    });
+                }
+                Err(error) => {
+                    this.update(cx, |app, cx| {
+                        app.status = format!("Cannot open project: {error}").into();
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            });
+            if update.is_err() {
+                this.update(cx, |app, cx| {
+                    app.status = "Window was closed while opening the project".into();
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    fn choose_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Open Project".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(mut paths))) = receiver.await else {
+                return;
+            };
+            if let Some(path) = paths.pop() {
+                this.update_in(cx, |app, window, cx| {
+                    app.open_project_in_this_window(path, window, cx);
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    fn choose_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Open File".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(mut paths))) = receiver.await else {
+                return;
+            };
+            if let Some(path) = paths.pop() {
+                this.update(cx, |app, cx| app.open_path(path, cx)).ok();
+            }
+        })
+        .detach();
+    }
+
     fn execute_command(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
         self.command_palette = false;
+        if let Some(id) = command.action_key() {
+            self.recent_actions.retain(|recent| recent != &id);
+            self.recent_actions.insert(0, id);
+            self.recent_actions.truncate(15);
+        }
+        if let Some(id) = command.tool_window_id() {
+            self.toggle_tool_window(id, window, cx);
+            return;
+        }
         match command {
             Command::Save => {
-                if let Some(doc) = self.active {
+                for doc in self.order.clone() {
                     self.save_document(doc, cx);
                 }
             }
@@ -6152,6 +8992,20 @@ impl Workbench {
                 }
             }
             Command::ToggleSplit => self.toggle_split(cx),
+            Command::SearchEverywhere => self.open_search_everywhere(window, cx),
+            Command::FindAction => {
+                self.open_search_everywhere_with_tab(SearchEverywhereTab::Actions, window, cx);
+            }
+            Command::GoToClass => {
+                self.symbol_search = true;
+                self.symbol_filter = ide_index::SymbolFilter::Types;
+                self.symbol_selected = 0;
+                let focus = self.symbol_input.read(cx).focus_handle(cx);
+                window.focus(&focus, cx);
+                if !self.symbol_query.is_empty() {
+                    self.search_symbols(self.symbol_query.clone(), cx);
+                }
+            }
             Command::QuickOpen => {
                 self.fast_open = true;
                 self.fast_open_selected = 0;
@@ -6160,27 +9014,31 @@ impl Workbench {
             }
             Command::GoToSymbol => {
                 self.symbol_search = true;
+                self.symbol_filter = ide_index::SymbolFilter::All;
                 self.symbol_selected = 0;
                 let focus = self.symbol_input.read(cx).focus_handle(cx);
                 window.focus(&focus, cx);
+                if !self.symbol_query.is_empty() {
+                    self.search_symbols(self.symbol_query.clone(), cx);
+                }
             }
             Command::FindUsages => self.find_usages_at_cursor(cx),
-            Command::ShowProject => self.select_sidebar(SidebarMode::Project, cx),
-            Command::ShowSearch => self.select_sidebar(SidebarMode::Search, cx),
-            Command::ShowTodo => self.select_sidebar(SidebarMode::Todo, cx),
-            Command::ShowDependencies => self.select_sidebar(SidebarMode::Dependencies, cx),
-            Command::ShowCoverage => self.select_sidebar(SidebarMode::Coverage, cx),
-            Command::ShowBookmarks => self.select_sidebar(SidebarMode::Bookmarks, cx),
-            Command::ShowGit => self.select_sidebar(SidebarMode::Git, cx),
-            Command::ShowGitLog => self.select_sidebar(SidebarMode::GitLog, cx),
-            Command::ShowServices => self.select_sidebar(SidebarMode::Services, cx),
-            Command::ShowGitHub => self.select_sidebar(SidebarMode::GitHub, cx),
-            Command::ShowHeap => self.select_sidebar(SidebarMode::Heap, cx),
-            Command::ShowProfiler => self.select_sidebar(SidebarMode::Profiler, cx),
-            Command::ShowLogcat => self.select_sidebar(SidebarMode::Logcat, cx),
-            Command::ShowScratches => self.select_sidebar(SidebarMode::Scratch, cx),
+            Command::ShowProject => self.show_tool_window("project", cx),
+            Command::ShowSearch => self.show_tool_window("find", cx),
+            Command::ShowTodo => self.show_tool_window("todo", cx),
+            Command::ShowDependencies => self.show_tool_window("maven", cx),
+            Command::ShowCoverage => self.show_tool_window("coverage", cx),
+            Command::ShowBookmarks => self.show_tool_window("bookmarks", cx),
+            Command::ShowGit => self.show_tool_window("commit", cx),
+            Command::ShowGitLog => self.show_tool_window("git", cx),
+            Command::ShowServices => self.show_tool_window("services", cx),
+            Command::ShowGitHub => self.show_tool_window("pullRequests", cx),
+            Command::ShowHeap => self.show_auxiliary_view(AuxiliaryView::Heap, cx),
+            Command::ShowProfiler => self.show_tool_window("profiler", cx),
+            Command::ShowLogcat => self.show_tool_window("logcat", cx),
+            Command::ShowScratches => self.show_auxiliary_view(AuxiliaryView::Scratch, cx),
             Command::NewScratch => {
-                self.select_sidebar(SidebarMode::Scratch, cx);
+                self.show_auxiliary_view(AuxiliaryView::Scratch, cx);
                 let stamp = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|duration| duration.as_secs())
@@ -6190,45 +9048,36 @@ impl Workbench {
                     .update(cx, |input, cx| input.set_content(name, cx));
                 self.create_scratch(cx);
             }
-            Command::ShowRecent => self.select_sidebar(SidebarMode::Recent, cx),
-            Command::ShowAnalysis => self.select_sidebar(SidebarMode::Analysis, cx),
-            Command::ShowOutline => self.select_sidebar(SidebarMode::Outline, cx),
-            Command::ShowProblems => self.select_sidebar(SidebarMode::Problems, cx),
-            Command::ShowDatabase => self.select_sidebar(SidebarMode::Database, cx),
-            Command::ShowHttp => self.select_sidebar(SidebarMode::Http, cx),
-            Command::ShowRemote => self.select_sidebar(SidebarMode::Remote, cx),
-            Command::ShowNotebook => self.select_sidebar(SidebarMode::Notebook, cx),
-            Command::ShowMcp => self.select_sidebar(SidebarMode::Mcp, cx),
-            Command::ShowAgents => self.select_sidebar(SidebarMode::Agents, cx),
-            Command::ShowPlugins => self.select_sidebar(SidebarMode::Plugins, cx),
-            Command::ShowTools => self.select_sidebar(SidebarMode::Tools, cx),
-            Command::ShowSettings => self.select_sidebar(SidebarMode::Settings, cx),
-            Command::ShowRun => {
-                self.bottom_mode = BottomMode::Run;
-            }
+            Command::ShowRecent => self.show_auxiliary_view(AuxiliaryView::Recent, cx),
+            Command::ShowAnalysis => self.show_auxiliary_view(AuxiliaryView::Analysis, cx),
+            Command::ShowOutline => self.show_tool_window("structure", cx),
+            Command::ShowProblems => self.show_tool_window("problems", cx),
+            Command::ShowDatabase => self.show_tool_window("database", cx),
+            Command::ShowHttp => self.show_auxiliary_view(AuxiliaryView::Http, cx),
+            Command::ShowRemote => self.show_tool_window("remoteHost", cx),
+            Command::ShowNotebook => self.show_auxiliary_view(AuxiliaryView::Notebook, cx),
+            Command::ShowMcp => self.show_auxiliary_view(AuxiliaryView::Mcp, cx),
+            Command::ShowAgents => self.show_tool_window("agents", cx),
+            Command::ShowPlugins => self.show_auxiliary_view(AuxiliaryView::Plugins, cx),
+            Command::ShowTools => self.show_auxiliary_view(AuxiliaryView::Tools, cx),
+            Command::ShowSettings => self.show_auxiliary_view(AuxiliaryView::Settings, cx),
+            Command::ShowRun => self.show_tool_window("run", cx),
             Command::ShowTerminal => {
-                self.bottom_mode = BottomMode::Terminal;
+                self.show_tool_window("terminal", cx);
                 self.ensure_terminal(window, cx);
             }
-            Command::ShowBuild => {
-                self.bottom_mode = BottomMode::Build;
-                if self.build_model.is_none() {
-                    self.refresh_build(cx);
-                }
+            Command::ShowBuild => self.show_tool_window("build", cx),
+            Command::ShowDebug => self.show_tool_window("debug", cx),
+            Command::RunSelected => {
+                self.reveal_bottom_tool_window("run", window, cx);
+                self.start_selected_run(cx);
             }
-            Command::ShowDebug => {
-                self.bottom_mode = BottomMode::Debug;
-                if self.debug_attachables.is_empty() {
-                    self.refresh_debug(cx);
-                }
-            }
-            Command::RunSelected => self.start_selected_run(cx),
             Command::BuildProject => {
-                self.bottom_mode = BottomMode::Build;
+                self.reveal_bottom_tool_window("build", window, cx);
                 self.run_build(ide_build::compile::BuildKind::Build, cx);
             }
             Command::RebuildProject => {
-                self.bottom_mode = BottomMode::Build;
+                self.reveal_bottom_tool_window("build", window, cx);
                 self.run_build(ide_build::compile::BuildKind::Rebuild, cx);
             }
             Command::RefreshGit => self.refresh_git(cx),
@@ -6251,6 +9100,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         let key = DocumentKey::Path(info.path.0.clone());
+        self.closed_tabs.retain(|path| path != &info.path.0);
         self.record_recent_file(&info.path.0, cx);
         if let Some(existing) = self.store.get(&key).copied() {
             self.activate(existing, cx);
@@ -9318,7 +12168,7 @@ impl Workbench {
             Ok(()) => format!("{} recent files", self.recent_files.len()).into(),
             Err(error) => format!("Recent files save failed: {error}").into(),
         };
-        if self.sidebar_mode == SidebarMode::Recent {
+        if self.auxiliary_view == Some(AuxiliaryView::Recent) {
             cx.notify();
         }
     }
@@ -9721,7 +12571,7 @@ impl Workbench {
     }
 
     pub fn smoke_outline(&mut self, cx: &mut Context<Self>) {
-        self.select_sidebar(SidebarMode::Outline, cx);
+        self.show_tool_window("structure", cx);
     }
 
     pub fn outline_status(&self) -> &gpui::SharedString {
@@ -9740,12 +12590,12 @@ impl Workbench {
     }
 
     pub fn smoke_http(&mut self, cx: &mut Context<Self>) {
-        self.select_sidebar(SidebarMode::Http, cx);
+        self.show_auxiliary_view(AuxiliaryView::Http, cx);
         self.run_selected_http(cx);
     }
 
     pub fn smoke_http_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.select_sidebar(SidebarMode::Http, cx);
+        self.show_auxiliary_view(AuxiliaryView::Http, cx);
         self.refresh_http(cx);
         self.open_http_editor(window, cx);
     }
@@ -9755,13 +12605,13 @@ impl Workbench {
     }
 
     pub fn smoke_http_env(&mut self, env: String, cx: &mut Context<Self>) {
-        self.select_sidebar(SidebarMode::Http, cx);
+        self.show_auxiliary_view(AuxiliaryView::Http, cx);
         self.refresh_http(cx);
         self.select_http_env(Some(env), cx);
     }
 
     pub fn smoke_http_files(&mut self, cx: &mut Context<Self>) {
-        self.select_sidebar(SidebarMode::Http, cx);
+        self.show_auxiliary_view(AuxiliaryView::Http, cx);
         self.refresh_http(cx);
     }
 
@@ -9802,22 +12652,22 @@ impl Workbench {
     }
 
     pub fn smoke_db(&mut self, cx: &mut Context<Self>) {
-        self.select_sidebar(SidebarMode::Database, cx);
+        self.show_tool_window("database", cx);
     }
 
     pub fn smoke_db_browser(&mut self, cx: &mut Context<Self>) {
-        self.select_sidebar(SidebarMode::Database, cx);
+        self.show_tool_window("database", cx);
         self.refresh_db(cx);
         self.connect_selected_db(cx);
     }
 
     pub fn smoke_db_console(&mut self, cx: &mut Context<Self>) {
-        self.select_sidebar(SidebarMode::Database, cx);
+        self.show_tool_window("database", cx);
         self.open_db_console(false, cx);
     }
 
     pub fn smoke_prepare_db_query(&mut self, sql: String, cx: &mut Context<Self>) {
-        self.select_sidebar(SidebarMode::Database, cx);
+        self.show_tool_window("database", cx);
         self.refresh_db(cx);
         let Some(source) = self.db_sources.get(self.db_selected).cloned() else {
             self.db_status = "No data source selected".into();
@@ -9858,7 +12708,7 @@ impl Workbench {
     }
 
     pub fn smoke_add_sqlite_source(&mut self, name: String, file: String, cx: &mut Context<Self>) {
-        self.select_sidebar(SidebarMode::Database, cx);
+        self.show_tool_window("database", cx);
         self.refresh_db(cx);
         self.add_sqlite_source(name, file, cx);
     }
@@ -9916,7 +12766,7 @@ impl Workbench {
     }
 
     pub fn smoke_remote(&mut self, cx: &mut Context<Self>) {
-        self.select_sidebar(SidebarMode::Remote, cx);
+        self.show_tool_window("remoteHost", cx);
     }
 
     pub fn remote_status(&self) -> &gpui::SharedString {
@@ -9924,11 +12774,11 @@ impl Workbench {
     }
 
     pub fn smoke_agents(&mut self, cx: &mut Context<Self>) {
-        self.select_sidebar(SidebarMode::Agents, cx);
+        self.show_tool_window("agents", cx);
     }
 
     pub fn smoke_tools(&mut self, cx: &mut Context<Self>) {
-        self.select_sidebar(SidebarMode::Tools, cx);
+        self.show_auxiliary_view(AuxiliaryView::Tools, cx);
     }
 
     pub fn agents_count(&self) -> usize {
@@ -9979,11 +12829,11 @@ impl Workbench {
     }
 
     pub fn smoke_plugins(&mut self, cx: &mut Context<Self>) {
-        self.select_sidebar(SidebarMode::Plugins, cx);
+        self.show_auxiliary_view(AuxiliaryView::Plugins, cx);
     }
 
     pub fn smoke_mcp_roundtrip(&mut self, cx: &mut Context<Self>) {
-        self.select_sidebar(SidebarMode::Mcp, cx);
+        self.show_auxiliary_view(AuxiliaryView::Mcp, cx);
         self.new_mcp_server(cx);
         self.mcp_name_input.update(cx, |input, cx| {
             input.set_content("smoke-echo", cx);
@@ -10018,7 +12868,7 @@ impl Workbench {
     }
 
     pub fn smoke_mcp_transport_roundtrip(&mut self, cx: &mut Context<Self>) {
-        self.select_sidebar(SidebarMode::Mcp, cx);
+        self.show_auxiliary_view(AuxiliaryView::Mcp, cx);
         for (name, transport) in [
             ("smoke-http", ide_agent::McpTransport::Http),
             ("smoke-sse", ide_agent::McpTransport::Sse),
@@ -10102,7 +12952,63 @@ impl Workbench {
     pub fn command_palette_first(&self) -> String {
         self.filtered_commands()
             .first()
-            .map(|command| command.label().to_owned())
+            .map(|command| {
+                self.action_for_command(*command)
+                    .map(|action| action.title.clone())
+                    .unwrap_or_else(|| command.label().to_owned())
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn smoke_search_everywhere(
+        &mut self,
+        query: String,
+        tab: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.search_everywhere = true;
+        self.command_palette = false;
+        self.fast_open = false;
+        self.symbol_search = false;
+        if let Some(tab) = tab.as_deref().and_then(|tab| match tab {
+            "all" => Some(SearchEverywhereTab::All),
+            "classes" => Some(SearchEverywhereTab::Classes),
+            "files" => Some(SearchEverywhereTab::Files),
+            "symbols" => Some(SearchEverywhereTab::Symbols),
+            "actions" => Some(SearchEverywhereTab::Actions),
+            "text" => Some(SearchEverywhereTab::Text),
+            _ => None,
+        }) {
+            self.search_everywhere_tab = tab;
+        }
+        self.search_everywhere_input.update(cx, |input, cx| {
+            input.set_content(query.clone(), cx);
+        });
+        let focus = self.search_everywhere_input.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        self.handle_search_everywhere_query(query, cx);
+        cx.notify();
+    }
+
+    pub fn search_everywhere_count(&self) -> usize {
+        self.search_everywhere_entries.len()
+    }
+
+    pub fn search_everywhere_first(&self) -> String {
+        self.search_everywhere_entries
+            .first()
+            .map(|entry| match entry {
+                SearchEverywhereEntry::Command { name, .. } => name.clone(),
+                SearchEverywhereEntry::Action { title, .. } => title.clone(),
+                SearchEverywhereEntry::File(file) => file.rel_path.clone(),
+                SearchEverywhereEntry::Symbol(symbol) => {
+                    format!("{} · {}", symbol.name, symbol.rel_path)
+                }
+                SearchEverywhereEntry::Text { text, rel_path, .. } => {
+                    format!("{} · {rel_path}", text.trim())
+                }
+            })
             .unwrap_or_default()
     }
 
@@ -10121,36 +13027,18 @@ impl Workbench {
         }
     }
 
-    pub fn sidebar_mode_name(&self) -> &'static str {
-        match self.sidebar_mode {
-            SidebarMode::Project => "Project",
-            SidebarMode::Search => "Search",
-            SidebarMode::Todo => "TODO",
-            SidebarMode::Dependencies => "Dependencies",
-            SidebarMode::Coverage => "Coverage",
-            SidebarMode::Bookmarks => "Bookmarks",
-            SidebarMode::Git => "Git",
-            SidebarMode::GitLog => "Git Log",
-            SidebarMode::Services => "Services",
-            SidebarMode::GitHub => "GitHub",
-            SidebarMode::Heap => "Heap",
-            SidebarMode::Profiler => "Profiler",
-            SidebarMode::Logcat => "Logcat",
-            SidebarMode::Scratch => "Scratch",
-            SidebarMode::Recent => "Recent",
-            SidebarMode::Analysis => "Analysis",
-            SidebarMode::Outline => "Outline",
-            SidebarMode::Problems => "Problems",
-            SidebarMode::Database => "Database",
-            SidebarMode::Http => "Http",
-            SidebarMode::Remote => "Remote",
-            SidebarMode::Notebook => "Notebook",
-            SidebarMode::Mcp => "Mcp",
-            SidebarMode::Agents => "Agents",
-            SidebarMode::Plugins => "Plugins",
-            SidebarMode::Tools => "Tools",
-            SidebarMode::Settings => "Settings",
+    pub fn sidebar_mode_name(&self) -> String {
+        if let Some(id) = self.left_tool_window_id() {
+            return self
+                .contributions
+                .tool_windows
+                .get(id)
+                .map(|window| window.title.clone())
+                .unwrap_or_else(|| id.to_owned());
         }
+        self.auxiliary_view
+            .map(|view| view.title().to_owned())
+            .unwrap_or_default()
     }
 
     pub fn smoke_symbol_search(
@@ -10202,7 +13090,7 @@ impl Workbench {
     }
 
     pub fn smoke_settings_toggle(&mut self, cx: &mut Context<Self>) {
-        self.select_sidebar(SidebarMode::Settings, cx);
+        self.show_auxiliary_view(AuxiliaryView::Settings, cx);
         let current = self.settings_data.editor.show_whitespace;
         self.set_setting(
             "editor.showWhitespace".into(),
@@ -10224,7 +13112,7 @@ impl Workbench {
     }
 
     pub fn smoke_settings_string(&mut self, cx: &mut Context<Self>) {
-        self.select_sidebar(SidebarMode::Settings, cx);
+        self.show_auxiliary_view(AuxiliaryView::Settings, cx);
         self.open_setting_editor(
             "editor.fontFamily".into(),
             serde_json::Value::String("Menlo".into()),
@@ -10246,7 +13134,7 @@ impl Workbench {
             cx.notify();
             return;
         };
-        self.select_sidebar(SidebarMode::Settings, cx);
+        self.show_auxiliary_view(AuxiliaryView::Settings, cx);
         self.open_setting_editor(key, value, Some(window), cx);
         self.save_setting_editor(cx);
     }
@@ -10264,7 +13152,7 @@ impl Workbench {
     }
 
     pub fn smoke_market(&mut self, cx: &mut Context<Self>) {
-        self.select_sidebar(SidebarMode::Plugins, cx);
+        self.show_auxiliary_view(AuxiliaryView::Plugins, cx);
         self.refresh_market(cx);
     }
 
@@ -10308,7 +13196,7 @@ impl Workbench {
     }
 
     pub fn smoke_notebook(&mut self, cx: &mut Context<Self>) {
-        self.select_sidebar(SidebarMode::Notebook, cx);
+        self.show_auxiliary_view(AuxiliaryView::Notebook, cx);
     }
 
     pub fn smoke_notebook_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -10384,7 +13272,7 @@ impl Workbench {
     }
 
     pub fn smoke_search(&mut self, pattern: &str, cx: &mut Context<Self>) {
-        self.sidebar_mode = SidebarMode::Search;
+        self.show_tool_window("find", cx);
         self.search_pattern = pattern.to_owned();
         self.search_input.update(cx, |input, cx| {
             input.set_content(pattern, cx);
@@ -10413,7 +13301,7 @@ impl Workbench {
     }
 
     pub fn smoke_todo(&mut self, cx: &mut Context<Self>) {
-        self.select_sidebar(SidebarMode::Todo, cx);
+        self.show_tool_window("todo", cx);
     }
 
     pub fn todo_count(&self) -> usize {
@@ -10432,7 +13320,7 @@ impl Workbench {
     }
 
     pub fn smoke_dependencies(&mut self, cx: &mut Context<Self>) {
-        self.select_sidebar(SidebarMode::Dependencies, cx);
+        self.show_tool_window("maven", cx);
     }
 
     pub fn dependency_module_count(&self) -> usize {
@@ -10462,7 +13350,7 @@ impl Workbench {
     }
 
     pub fn smoke_coverage(&mut self, path: String, cx: &mut Context<Self>) {
-        self.select_sidebar(SidebarMode::Coverage, cx);
+        self.show_tool_window("coverage", cx);
         self.coverage_path_input.update(cx, |input, cx| {
             input.set_content(path, cx);
         });
@@ -10510,7 +13398,7 @@ impl Workbench {
         if let Some(index) = index {
             self.selected_run = index;
         }
-        self.select_sidebar(SidebarMode::Coverage, cx);
+        self.show_tool_window("coverage", cx);
         self.run_with_coverage(cx);
     }
 
@@ -10532,7 +13420,7 @@ impl Workbench {
     }
 
     pub fn smoke_bookmark(&mut self, cx: &mut Context<Self>) {
-        self.select_sidebar(SidebarMode::Bookmarks, cx);
+        self.show_tool_window("bookmarks", cx);
         self.toggle_bookmark(cx);
     }
 
@@ -10563,7 +13451,7 @@ impl Workbench {
     }
 
     pub fn smoke_git_log(&mut self, cx: &mut Context<Self>) {
-        self.select_sidebar(SidebarMode::GitLog, cx);
+        self.show_tool_window("git", cx);
     }
 
     pub fn git_log_count(&self) -> usize {
@@ -10582,7 +13470,7 @@ impl Workbench {
     }
 
     pub fn smoke_services(&mut self, cx: &mut Context<Self>) {
-        self.select_sidebar(SidebarMode::Services, cx);
+        self.show_tool_window("services", cx);
     }
 
     pub fn docker_container_count(&self) -> usize {
@@ -10690,7 +13578,7 @@ impl Workbench {
     }
 
     pub fn smoke_github(&mut self, cx: &mut Context<Self>) {
-        self.select_sidebar(SidebarMode::GitHub, cx);
+        self.show_tool_window("pullRequests", cx);
     }
 
     pub fn github_pull_count(&self) -> usize {
@@ -10709,7 +13597,7 @@ impl Workbench {
     }
 
     pub fn smoke_github_pr(&mut self, number: u32, cx: &mut Context<Self>) {
-        self.select_sidebar(SidebarMode::GitHub, cx);
+        self.show_tool_window("pullRequests", cx);
         self.open_github_pr(number, cx);
     }
 
@@ -10847,7 +13735,7 @@ impl Workbench {
     }
 
     pub fn smoke_heap(&mut self, path: String, cx: &mut Context<Self>) {
-        self.select_sidebar(SidebarMode::Heap, cx);
+        self.show_auxiliary_view(AuxiliaryView::Heap, cx);
         self.heap_path_input.update(cx, |input, cx| {
             input.set_content(path, cx);
         });
@@ -10994,7 +13882,7 @@ impl Workbench {
     }
 
     pub fn smoke_profile(&mut self, dir: String, cx: &mut Context<Self>) {
-        self.select_sidebar(SidebarMode::Profiler, cx);
+        self.show_tool_window("profiler", cx);
         self.profile_dir_input.update(cx, |input, cx| {
             input.set_content(dir, cx);
         });
@@ -11038,7 +13926,7 @@ impl Workbench {
     }
 
     pub fn smoke_logcat(&mut self, serial: String, cx: &mut Context<Self>) {
-        self.select_sidebar(SidebarMode::Logcat, cx);
+        self.show_tool_window("logcat", cx);
         if !serial.is_empty() {
             self.logcat_device_input.update(cx, |input, cx| {
                 input.set_content(serial, cx);
@@ -11085,7 +13973,7 @@ impl Workbench {
     }
 
     pub fn smoke_scratch(&mut self, name: String, cx: &mut Context<Self>) {
-        self.select_sidebar(SidebarMode::Scratch, cx);
+        self.show_auxiliary_view(AuxiliaryView::Scratch, cx);
         self.scratch_name_input.update(cx, |input, cx| {
             input.set_content(name, cx);
         });
@@ -11093,7 +13981,7 @@ impl Workbench {
     }
 
     pub fn smoke_scratch_template(&mut self, extension: String, cx: &mut Context<Self>) {
-        self.select_sidebar(SidebarMode::Scratch, cx);
+        self.show_auxiliary_view(AuxiliaryView::Scratch, cx);
         let template = crate::scratch::template_for(&extension);
         let (extension, content) = template
             .map(|template| (template.extension, template.content))
@@ -11117,7 +14005,7 @@ impl Workbench {
     }
 
     pub fn smoke_recent(&mut self, cx: &mut Context<Self>) {
-        self.select_sidebar(SidebarMode::Recent, cx);
+        self.show_auxiliary_view(AuxiliaryView::Recent, cx);
     }
 
     pub fn recent_count(&self) -> usize {
@@ -11225,6 +14113,16 @@ impl Workbench {
         self.activate(doc, cx);
     }
 
+    pub fn smoke_reset_horizontal_scroll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for editor in self.editors.values() {
+            editor.update(cx, |editor, cx| {
+                let current = editor.scroll_position(cx);
+                editor.set_scroll_position(gpui::point(0., current.y), window, cx);
+            });
+        }
+        cx.notify();
+    }
+
     pub fn active_path(&self) -> String {
         self.active
             .and_then(|doc| self.documents.get(&doc))
@@ -11237,7 +14135,7 @@ impl Workbench {
     }
 
     pub fn smoke_analysis(&mut self, cx: &mut Context<Self>) {
-        self.select_sidebar(SidebarMode::Analysis, cx);
+        self.show_auxiliary_view(AuxiliaryView::Analysis, cx);
         self.run_duplicate_analysis(cx);
     }
 
@@ -11262,7 +14160,7 @@ impl Workbench {
     }
 
     pub fn smoke_structural(&mut self, pattern: String, language: String, cx: &mut Context<Self>) {
-        self.select_sidebar(SidebarMode::Analysis, cx);
+        self.show_auxiliary_view(AuxiliaryView::Analysis, cx);
         self.analysis_tab = AnalysisTab::Structural;
         self.structural_language_input.update(cx, |input, cx| {
             input.set_content(language, cx);
@@ -11307,7 +14205,7 @@ impl Workbench {
     }
 
     pub fn smoke_inspect(&mut self, cx: &mut Context<Self>) {
-        self.select_sidebar(SidebarMode::Analysis, cx);
+        self.show_auxiliary_view(AuxiliaryView::Analysis, cx);
         self.analysis_tab = AnalysisTab::Inspect;
         self.run_inspect_code(cx);
     }
@@ -11338,6 +14236,38 @@ impl Workbench {
         self.active
             .and_then(|doc| self.documents.get(&doc))
             .is_some_and(|document| document.buffer.read(cx).language().is_some())
+    }
+
+    pub fn smoke_tree_scroll_metrics(&self) -> (f32, f32, f32, f32) {
+        let maximum = self.tree_scroll.max_offset();
+        let viewport = self.tree_scroll.viewport();
+        (
+            maximum.x.into(),
+            maximum.y.into(),
+            viewport.size.width.into(),
+            viewport.size.height.into(),
+        )
+    }
+
+    fn refresh_lsp_servers(&mut self) {
+        if let Ok(project) = self.host.host().project(crate::host::MAIN_WINDOW) {
+            self.lsp_servers = project.lsp.servers();
+            if std::env::var_os("RUSTIDEA_LSP_STATUS_LOG").is_some() {
+                eprintln!(
+                    "RUSTIDEA_LSP_SERVERS {}",
+                    self.lsp_servers
+                        .iter()
+                        .map(|server| format!(
+                            "{}({}): {:?}",
+                            server.label.as_deref().unwrap_or(&server.name),
+                            server.name,
+                            server.status
+                        ))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+            }
+        }
     }
 
     fn handle_event(&mut self, event: IdeEvent, cx: &mut Context<Self>) {
@@ -11441,8 +14371,20 @@ impl Workbench {
                 });
                 self.diagnostics.insert(path.0, count);
             }
-            IdeEvent::LanguageServer { name, status, .. } => {
+            IdeEvent::LanguageServer {
+                name,
+                status,
+                message,
+                ..
+            } => {
                 self.status = format!("{name}: {status:?}").into();
+                if std::env::var_os("RUSTIDEA_LSP_STATUS_LOG").is_some() {
+                    eprintln!("RUSTIDEA_LSP_EVENT {name}: {status:?} {message:?}");
+                }
+                self.refresh_lsp_servers();
+            }
+            IdeEvent::LanguageServerRemoved { .. } => {
+                self.refresh_lsp_servers();
             }
             IdeEvent::RunExited { run, code } => {
                 if self
@@ -11554,20 +14496,22 @@ impl Workbench {
         cx.notify();
     }
 
-    fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_tabs(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
-        let mut row = div()
-            .h(px(34.))
-            .flex()
-            .items_center()
-            .bg(theme.titlebar)
-            .border_b_1()
-            .border_color(theme.border);
+        let metrics = Metrics::default();
+        let window_active = window.is_window_active()
+            && std::env::var_os("RUSTIDEA_CAPTURE_INACTIVE_WINDOW").is_none();
+        let mut tabs_row = div().flex().items_center().gap(px(4.));
         for doc_id in &self.order {
             let Some(document) = self.documents.get(doc_id) else {
                 continue;
             };
             let active = self.active == Some(*doc_id);
+            let test_file = document
+                .path
+                .to_string_lossy()
+                .replace('\\', "/")
+                .contains("/src/test/");
             let title = document
                 .path
                 .file_name()
@@ -11575,25 +14519,36 @@ impl Workbench {
                 .unwrap_or_else(|| document.path.display().to_string());
             let dirty = document.is_dirty(cx);
             let id = *doc_id;
-            row = row.child(
+            let icon_name = file_presentation_icon(&document.path);
+            let label_color = self.tab_label_color(&document.path);
+            let inactive_background = theme.editor_background;
+            let tab_background = if active {
+                if window_active {
+                    theme.tab_active
+                } else {
+                    theme.tab_active_inactive
+                }
+            } else if test_file {
+                Theme::tint_over(inactive_background, theme.file_test_tint)
+            } else {
+                gpui::transparent_black()
+            };
+            tabs_row = tabs_row.child(
                 div()
                     .id(("tab", id.0))
-                    .h_full()
-                    .px_3()
+                    .h(px(28.))
+                    .pl(px(8.))
+                    .pr(px(18.))
+                    .relative()
                     .flex()
+                    .flex_none()
                     .items_center()
-                    .gap_2()
-                    .border_r_1()
-                    .border_color(theme.border)
-                    .bg(if active {
-                        theme.tab_active
-                    } else {
-                        theme.titlebar
-                    })
-                    .text_color(if active { theme.text } else { theme.muted })
-                    .text_size(px(12.))
+                    .rounded(px(metrics.radius_tab))
+                    .bg(tab_background)
+                    .text_color(label_color)
+                    .text_size(px(metrics.font_ui_size))
                     .cursor_pointer()
-                    .hover(|style| style.bg(theme.panel_alt))
+                    .hover(|style| style.bg(theme.tab_hover))
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.activate(id, cx);
                         if let Some(editor) = this.editors.get(&(id, false)) {
@@ -11601,38 +14556,426 @@ impl Workbench {
                             window.focus(&focus, cx);
                         }
                     }))
-                    .child(title)
-                    .when(dirty, |tab| {
-                        tab.child(div().w(px(6.)).h(px(6.)).rounded_full().bg(theme.accent))
+                    .when(active, |tab| {
+                        tab.child(
+                            div()
+                                .absolute()
+                                .top(px(0.))
+                                .left(px(0.))
+                                .right(px(0.))
+                                .bottom(px(0.))
+                                .rounded(px(metrics.radius_tab))
+                                .border_1()
+                                .border_color(if window_active {
+                                    theme.tab_selected_border
+                                } else {
+                                    theme.tab_selected_border_inactive
+                                }),
+                        )
                     })
                     .child(
                         div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(crate::ui::icons::icon(icon_name, 14., theme.text))
+                            .child(div().max_w(px(260.)).truncate().child(title))
+                            .when(dirty, |tab| {
+                                tab.child(div().w(px(6.)).h(px(6.)).rounded_full().bg(theme.accent))
+                            }),
+                    )
+                    .child(
+                        div()
                             .id(("close-tab", id.0))
-                            .px_1()
+                            .absolute()
+                            .top(px(0.))
+                            .right(px(2.))
+                            .w(px(16.))
+                            .h_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .text_color(theme.faint)
-                            .hover(|style| style.text_color(theme.error))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                cx.stop_propagation();
-                                this.close_tab(id, cx);
-                            }))
-                            .child("×"),
+                            .when(active, |button| {
+                                button
+                                    .cursor_pointer()
+                                    .hover(|style| style.text_color(theme.error))
+                                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                        cx.stop_propagation();
+                                        this.close_tab(id, cx);
+                                    }))
+                                    .child(crate::ui::icons::icon("close", 10., theme.muted))
+                            }),
                     ),
             );
         }
-        row = row.child(div().flex_1()).child(
-            div()
-                .id("toggle-split")
-                .px_3()
-                .text_color(theme.muted)
-                .text_size(px(11.))
-                .cursor_pointer()
-                .hover(|style| style.text_color(theme.text))
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.toggle_split(cx);
-                }))
-                .child(if self.split { "Unsplit" } else { "Split" }),
-        );
-        row
+        let controls = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(2.))
+            .pr(px(6.))
+            .child(
+                div()
+                    .id("toggle-split")
+                    .size(px(20.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(metrics.radius_toolbar_button))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme.tab_hover))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.toggle_split(cx);
+                    }))
+                    .child(crate::ui::icons::icon(
+                        "split",
+                        14.,
+                        if self.split {
+                            theme.accent
+                        } else {
+                            theme.muted
+                        },
+                    )),
+            )
+            .child(
+                div()
+                    .id("tabs-more")
+                    .size(px(20.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(metrics.radius_toolbar_button))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme.tab_hover))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.tab_actions_more = !this.tab_actions_more;
+                        cx.notify();
+                    }))
+                    .child(crate::ui::icons::icon("more", 14., theme.muted)),
+            );
+        if self
+            .active
+            .and_then(|active| self.order.iter().position(|doc| *doc == active))
+            .is_some_and(|index| index + 1 == self.order.len())
+        {
+            let max = self.tab_scroll.max_offset();
+            self.tab_scroll.set_offset(gpui::point(-max.x, px(0.)));
+        }
+        if std::env::var_os("RUSTIDEA_TAB_SCROLL_LOG").is_some() {
+            eprintln!(
+                "RUSTIDEA_TAB_SCROLL offset={:?} max={:?} tabs={} bounds={:?}",
+                self.tab_scroll.offset(),
+                self.tab_scroll.max_offset(),
+                self.order.len(),
+                (0..self.order.len())
+                    .map(|index| self.tab_scroll.bounds_for_item(index))
+                    .collect::<Vec<_>>()
+            );
+        }
+        div()
+            .h(px(metrics.header))
+            .flex()
+            .items_center()
+            .px(px(4.))
+            .bg(theme.editor_background)
+            .child(
+                div()
+                    .id("editor-tabs-scroll")
+                    .flex_1()
+                    .min_w(px(0.))
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .overflow_x_scroll()
+                    .track_scroll(&self.tab_scroll)
+                    .child(tabs_row),
+            )
+            // OpenIDEA leaves 35 logical px between the tab strip and the
+            // editor-tab controls (measured at 1600×900).
+            .child(div().w(px(35.)).flex_none())
+            .child(controls)
+    }
+
+    fn active_cursor_position(&self, cx: &Context<Self>) -> Option<(u32, u32)> {
+        let doc = self.active?;
+        let editor = self.editors.get(&(doc, false))?;
+        let editor = editor.read(cx);
+        let anchor = editor.selections.newest_anchor().head();
+        let snapshot = editor.buffer().read(cx).snapshot(cx);
+        let point = anchor.to_point(&snapshot);
+        Some((point.row, point.column))
+    }
+
+    fn outline_symbol_at(&self, line: u32) -> Option<(String, SymbolKind)> {
+        fn visit(items: &[OutlineItem], line: u32, best: &mut Option<(u32, String, SymbolKind)>) {
+            for item in items {
+                let range = &item.range;
+                if !(range.start.line..=range.end.line).contains(&line) {
+                    continue;
+                }
+                let span = range.end.line.saturating_sub(range.start.line);
+                if best.as_ref().is_none_or(|(depth, _, _)| span < *depth) {
+                    *best = Some((span, item.name.clone(), item.kind));
+                }
+                visit(&item.children, line, best);
+            }
+        }
+        let mut best = None;
+        visit(&self.outline, line, &mut best);
+        best.map(|(_, name, kind)| (name, kind))
+    }
+
+    fn render_editor_breadcrumb(&self, cx: &Context<Self>) -> impl IntoElement {
+        let theme = self.theme;
+        let Some(doc) = self.active else {
+            return div().h(px(24.)).flex_none().into_any_element();
+        };
+        let Some(document) = self.documents.get(&doc) else {
+            return div().h(px(24.)).flex_none().into_any_element();
+        };
+        let file = document
+            .path
+            .file_stem()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| document.path.display().to_string());
+        let icon = file_presentation_icon(&document.path);
+        let symbol = self
+            .active_cursor_position(cx)
+            .and_then(|(line, _)| self.outline_symbol_at(line))
+            .map(|(name, _)| name);
+        div()
+            .h(px(24.))
+            .flex_none()
+            .px(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .bg(theme.editor_background)
+            .border_t_1()
+            .border_color(theme.border)
+            .font_family("JetBrains Mono")
+            .text_size(px(13.))
+            .text_color(theme.text)
+            .child(crate::ui::icons::icon(icon, 16., theme.text))
+            .child(file)
+            .when_some(symbol, |bar, symbol| {
+                bar.child(
+                    div()
+                        .h(px(20.))
+                        .px(px(4.))
+                        .flex()
+                        .items_center()
+                        .rounded(px(4.))
+                        .bg(theme.panel_alt)
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(theme.muted)
+                                .child(symbol),
+                        ),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn render_openidea_status_bar(&self, cx: &Context<Self>) -> impl IntoElement {
+        let theme = self.theme;
+        let metrics = Metrics::default();
+        let mut crumbs: Vec<(Option<&'static str>, String)> =
+            vec![(Some("dependencies"), self.project_name.clone())];
+        let mut cursor = None;
+        let mut line_ending = "LF";
+        if let Some(doc) = self.active
+            && let Some(document) = self.documents.get(&doc)
+        {
+            let relative = document
+                .path
+                .strip_prefix(&self.root)
+                .unwrap_or(&document.path);
+            let components: Vec<String> = relative
+                .components()
+                .map(|component| component.as_os_str().to_string_lossy().into_owned())
+                .filter(|component| !component.is_empty())
+                .collect();
+            let last = components
+                .last()
+                .map(|component| file_icon_name(component, false));
+            if components.len() > 5 {
+                crumbs.push((None, components[0].clone()));
+                crumbs.push((None, "...".into()));
+                for (index, component) in components.iter().enumerate().skip(components.len() - 3) {
+                    let icon = (index == components.len() - 1)
+                        .then_some(last)
+                        .flatten()
+                        .map(Some)
+                        .unwrap_or(None);
+                    crumbs.push((icon, component.clone()));
+                }
+            } else {
+                for (index, component) in components.iter().enumerate() {
+                    let icon = (index == components.len() - 1).then_some(last).flatten();
+                    crumbs.push((icon, component.clone()));
+                }
+            }
+            cursor = self.active_cursor_position(cx);
+            line_ending = match document.buffer.read(cx).line_ending() {
+                text::LineEnding::Unix => "LF",
+                text::LineEnding::Windows => "CRLF",
+            };
+        }
+        if let Some((row, _)) = cursor
+            && let Some((symbol, kind)) = self.outline_symbol_at(row)
+        {
+            crumbs.push((Some(symbol_presentation_icon(kind)), symbol));
+        }
+        let mut left = div().flex().items_center().gap(px(2.));
+        for (index, (icon, label)) in crumbs.into_iter().enumerate() {
+            let icon_size = if index == 0 { 12. } else { 16. };
+            if index > 0 {
+                left = left.child(
+                    div()
+                        .px(px(3.))
+                        .text_color(theme.faint)
+                        .child(crate::ui::icons::icon("chevron_right", 12., theme.faint)),
+                );
+            }
+            left = left.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .when_some(icon, |item, icon| {
+                        item.child(crate::ui::icons::icon(icon, icon_size, theme.text))
+                    })
+                    .child(label),
+            );
+        }
+        let lsp_summary = if self.lsp_servers.is_empty() {
+            None
+        } else {
+            let bad = self.lsp_servers.iter().any(|server| {
+                matches!(
+                    server.status,
+                    ide_core::event::ServerStatus::Crashed
+                        | ide_core::event::ServerStatus::Misconfigured
+                        | ide_core::event::ServerStatus::Missing
+                )
+            });
+            let busy = self.lsp_servers.iter().any(|server| {
+                matches!(
+                    server.status,
+                    ide_core::event::ServerStatus::Starting | ide_core::event::ServerStatus::Busy
+                )
+            });
+            let ready = self
+                .lsp_servers
+                .iter()
+                .any(|server| matches!(server.status, ide_core::event::ServerStatus::Ready));
+            let active = self
+                .lsp_servers
+                .iter()
+                .filter(|server| !matches!(server.status, ide_core::event::ServerStatus::Stopped))
+                .collect::<Vec<_>>();
+            let source = if active.is_empty() {
+                self.lsp_servers.iter().collect::<Vec<_>>()
+            } else {
+                active
+            };
+            let mut names = source
+                .iter()
+                .map(|server| server.label.clone().unwrap_or_else(|| server.name.clone()))
+                .collect::<Vec<_>>();
+            names.sort();
+            names.dedup();
+            let text = if names.len() == 1 {
+                names[0].clone()
+            } else {
+                format!("{} +{}", names[0], names.len() - 1)
+            };
+            let tone = if bad {
+                theme.error
+            } else if busy {
+                theme.warning
+            } else if ready {
+                theme.success
+            } else {
+                theme.faint
+            };
+            Some((text, tone))
+        };
+        let writable_file = self
+            .active
+            .and_then(|doc| self.documents.get(&doc))
+            .is_some_and(|document| document.path.is_file());
+        let caret = cursor
+            .map(|(row, column)| format!("{}:{}", row + 1, column + 1))
+            .unwrap_or_else(|| "1:1".into());
+        let encoding = "UTF-8";
+        let vim_mode = self
+            .active
+            .and_then(|doc| self.editors.get(&(doc, false)))
+            .and_then(|editor| vim::editor_mode(editor.read(cx), cx))
+            .map(|mode| mode.to_string());
+        let indent = "4 spaces";
+        div()
+            .h(px(30.))
+            .flex_none()
+            .pl(px(14.))
+            .pr(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(0.))
+            .text_size(px(metrics.font_ui_size))
+            .text_color(theme.muted)
+            .child(div().px(px(4.)).min_w(px(0.)).truncate().child(left))
+            .child(div().flex_1())
+            .when_some(lsp_summary, |bar, (summary, tone)| {
+                bar.child(
+                    div().px(px(2.)).child(
+                        div()
+                            .px(px(6.))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(div().size(px(6.)).rounded_full().bg(tone))
+                            .child(summary),
+                    ),
+                )
+            })
+            .child({ div().px(px(2.)).child(div().px(px(6.)).child(caret)) })
+            .child({ div().px(px(2.)).child(div().px(px(6.)).child(line_ending)) })
+            .child({ div().px(px(2.)).child(div().px(px(6.)).child(encoding)) })
+            .child({
+                let enabled = vim_mode.is_some();
+                div().px(px(2.)).child(
+                    div()
+                        .px(px(6.))
+                        .min_w(px(57.4))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .font_weight(if enabled {
+                            gpui::FontWeight::SEMIBOLD
+                        } else {
+                            gpui::FontWeight::NORMAL
+                        })
+                        .child(vim_mode.unwrap_or_else(|| "Vim".into())),
+                )
+            })
+            .child({ div().px(px(2.)).child(div().px(px(6.)).child(indent)) })
+            .when(writable_file, |bar| {
+                bar.child(
+                    div().w(px(30.)).px(px(2.)).flex().items_center().child(
+                        div()
+                            .w(px(26.))
+                            .px(px(6.))
+                            .flex()
+                            .items_center()
+                            .child(crate::ui::icons::icon("unlock", 14., theme.faint)),
+                    ),
+                )
+            })
     }
 
     fn render_quick_open(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -11879,6 +15222,86 @@ impl Workbench {
             .into_any_element()
     }
 
+    fn render_tool_window_more(
+        &self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        if !self.tool_window_more {
+            return div().into_any_element();
+        }
+        let theme = self.theme;
+        let metrics = Metrics::default();
+        let mut items = div().flex().flex_col().p(px(4.));
+        for contribution in self
+            .contributions
+            .tool_windows_in_order()
+            .into_iter()
+            .filter(|contribution| {
+                matches!(
+                    contribution.anchor,
+                    ToolWindowAnchor::Left | ToolWindowAnchor::Bottom
+                ) && !contribution.secondary
+                    && !self.layout.has_stripe_button(contribution)
+            })
+        {
+            let id = contribution.id.clone();
+            let icon = tool_window_icon_asset(&contribution.icon);
+            let title = contribution.title.clone();
+            items = items.child(
+                div()
+                    .id(format!("hidden-tool-window-{id}"))
+                    .h(px(28.))
+                    .px(px(8.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme.stripe_hover))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.tool_window_more = false;
+                        this.toggle_tool_window(&id, window, cx);
+                    }))
+                    .child(crate::ui::icons::icon(icon, 16., theme.muted))
+                    .child(title),
+            );
+        }
+        div()
+            .absolute()
+            .top(px(0.))
+            .left(px(0.))
+            .size_full()
+            .key_context("SearchEverywhere")
+            .child(
+                div()
+                    .id("tool-window-more-backdrop")
+                    .absolute()
+                    .top(px(0.))
+                    .left(px(0.))
+                    .size_full()
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.tool_window_more = false;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(84.))
+                    .left(px(40.))
+                    .w(px(250.))
+                    .bg(theme.panel)
+                    .border_1()
+                    .border_color(theme.border)
+                    .rounded(px(metrics.radius_popup))
+                    .shadow_lg()
+                    .child(items),
+            )
+            .into_any_element()
+    }
+
     fn render_command_palette(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         if !self.command_palette {
             return div().into_any_element();
@@ -11896,6 +15319,17 @@ impl Workbench {
         for (index, command) in commands.iter().take(80).enumerate() {
             let selected = index == self.command_palette_selected;
             let command = *command;
+            let action = self.action_for_command(command);
+            let title = action
+                .map(|action| action.title.clone())
+                .unwrap_or_else(|| command.label().to_owned());
+            let category = action
+                .and_then(|action| action.category.clone())
+                .unwrap_or_default();
+            let shortcut = action
+                .and_then(|action| action.keybinding.as_deref())
+                .map(shortcut_label)
+                .unwrap_or_default();
             rows = rows.child(
                 div()
                     .id(("command-palette-row", index))
@@ -11916,7 +15350,23 @@ impl Workbench {
                         this.command_palette_selected = index;
                         this.execute_command(command, window, cx);
                     }))
-                    .child(command.label()),
+                    .child(div().flex_1().truncate().child(title))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(px(9.5))
+                            .text_color(theme.faint)
+                            .child(category),
+                    )
+                    .child(
+                        div()
+                            .w(px(70.))
+                            .flex_none()
+                            .text_size(px(9.5))
+                            .text_color(theme.faint)
+                            .text_align(gpui::TextAlign::Right)
+                            .child(shortcut),
+                    ),
             );
         }
         div()
@@ -11949,9 +15399,714 @@ impl Workbench {
                     .items_center()
                     .text_size(px(9.5))
                     .text_color(theme.faint)
-                    .child(format!("{} commands · ⌘⇧P", commands.len())),
+                    .child(format!("{} actions · ⇧⌘A", commands.len())),
             )
             .child(rows)
+            .into_any_element()
+    }
+
+    fn search_everywhere_preview_text(&self) -> String {
+        let Some(entry) = self
+            .search_everywhere_entries
+            .get(self.search_everywhere_selected)
+        else {
+            return String::new();
+        };
+        let (path, line) = match entry {
+            SearchEverywhereEntry::Command { .. } => return String::new(),
+            SearchEverywhereEntry::File(file) => (file.path.0.clone(), 0),
+            SearchEverywhereEntry::Symbol(symbol) => {
+                (symbol.path.0.clone(), symbol.range.start.line as usize)
+            }
+            SearchEverywhereEntry::Text { path, line, .. } => (path.clone(), *line as usize),
+            SearchEverywhereEntry::Action { .. } => return String::new(),
+        };
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return "Preview is unavailable for this file".into();
+        };
+        let lines: Vec<_> = text.lines().collect();
+        let start = line.saturating_sub(8);
+        let end = (line + 14).min(lines.len());
+        lines[start..end]
+            .iter()
+            .enumerate()
+            .map(|(offset, text)| format!("{:>5}  {text}", start + offset + 1))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn search_action_icon(&self, id: &str) -> &'static str {
+        if let Some(window) = id.strip_prefix("toolwindow.")
+            && let Some(contribution) = self.contributions.tool_windows.get(window)
+        {
+            return tool_window_icon_asset(&contribution.icon);
+        }
+        match id {
+            "file.save" => "maven",
+            "file.settings" => "settings",
+            "file.newScratchFile" => "scratch",
+            "editor.closeTab" => "close",
+            "editor.splitRight" => "split",
+            "navigate.searchEverywhere"
+            | "navigate.gotoFile"
+            | "navigate.gotoSymbol"
+            | "navigate.gotoClass"
+            | "navigate.findAction"
+            | "find.inPath"
+            | "find.usages" => "search",
+            "build.buildProject" | "build.rebuildProject" => "build",
+            "run.run" => "run",
+            _ => "search",
+        }
+    }
+
+    fn render_search_everywhere(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        if !self.search_everywhere {
+            return div().into_any_element();
+        }
+        let theme = self.theme;
+        let bounds = window.window_bounds().get_bounds();
+        let viewport = bounds.size;
+        let dialog_width = 700.0_f32;
+        let left = ((viewport.width.as_f32() - dialog_width) / 2.).max(0.);
+        // GPUI renders the content view below the native title bar, while the
+        // OpenIDEA reference screenshot includes it; 19vh is measured from the
+        // window top, so subtract that band here.
+        let top = (viewport.height.as_f32() * 0.19 - 45.).max(44.);
+        let entries = &self.search_everywhere_entries;
+        let result_rows = entries.len();
+        let list_height = if result_rows == 0 {
+            64.
+        } else {
+            (result_rows as f32 * 24.).min(493.)
+        };
+        let preview_height = if self.search_everywhere_preview && result_rows > 0 {
+            250.
+        } else {
+            0.
+        };
+        let dialog_height = (44.
+            + 31.
+            + list_height
+            + preview_height
+            + 8.
+            + if result_rows > 0 { 30. } else { 0. })
+        .min(600.);
+        if std::env::var_os("RUSTIDEA_RENDER_DEBUG").is_some() {
+            eprintln!(
+                "SEARCH_LAYOUT bounds={:?} viewport={:?} top={top} left={left} rows={result_rows} height={dialog_height}",
+                bounds.size,
+                window.viewport_size()
+            );
+        }
+        let preview_text = if preview_height > 0. {
+            self.search_everywhere_preview_text()
+        } else {
+            String::new()
+        };
+        let status = self.search_everywhere_status.clone();
+
+        let tabs = [
+            SearchEverywhereTab::All,
+            SearchEverywhereTab::Classes,
+            SearchEverywhereTab::Files,
+            SearchEverywhereTab::Symbols,
+            SearchEverywhereTab::Actions,
+            SearchEverywhereTab::Text,
+        ]
+        .into_iter()
+        .fold(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .flex()
+                .items_center()
+                .gap(px(2.)),
+            |tabs, tab| {
+                let selected = self.search_everywhere_tab == tab;
+                tabs.child(
+                    div()
+                        .id(("search-everywhere-tab", tab as usize))
+                        .h(px(26.))
+                        .px(px(9.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(if selected {
+                            theme.border
+                        } else {
+                            gpui::transparent_black()
+                        })
+                        .bg(if selected {
+                            theme.window
+                        } else {
+                            gpui::transparent_black()
+                        })
+                        .text_size(px(13.))
+                        .text_color(theme.text)
+                        .cursor_pointer()
+                        .hover(|style| style.bg(theme.panel))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            cx.stop_propagation();
+                            this.set_search_everywhere_tab(tab, window, cx);
+                        }))
+                        .child(tab.label()),
+                )
+            },
+        );
+
+        let mut rows = div()
+            .id("search-everywhere-results")
+            .w_full()
+            .h(px(list_height.min(if preview_height > 0. {
+                480.
+            } else {
+                list_height
+            })))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .bg(theme.window);
+        for (index, entry) in entries.iter().enumerate().take(40) {
+            let selected = index == self.search_everywhere_selected;
+            let (icon_name, main, detail, path, shortcut) = match entry {
+                SearchEverywhereEntry::Command { name, label, .. } => (
+                    "search",
+                    name.clone(),
+                    String::new(),
+                    label.clone(),
+                    String::new(),
+                ),
+                SearchEverywhereEntry::Action {
+                    id,
+                    title,
+                    category,
+                    keybinding,
+                    ..
+                } => (
+                    self.search_action_icon(id),
+                    title.clone(),
+                    category.clone(),
+                    String::new(),
+                    keybinding
+                        .as_deref()
+                        .map(shortcut_label)
+                        .unwrap_or_default(),
+                ),
+                SearchEverywhereEntry::File(file) => (
+                    file_presentation_icon(&file.path.0),
+                    file.rel_path
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or(&file.rel_path)
+                        .to_owned(),
+                    String::new(),
+                    file.rel_path
+                        .rsplit_once('/')
+                        .map(|(dir, _)| dir)
+                        .unwrap_or("")
+                        .to_owned(),
+                    String::new(),
+                ),
+                SearchEverywhereEntry::Symbol(symbol) => (
+                    symbol_presentation_icon(symbol.kind),
+                    match symbol.kind {
+                        SymbolKind::Method | SymbolKind::Function | SymbolKind::Constructor => {
+                            format!("{}()", symbol.name)
+                        }
+                        _ => symbol.name.clone(),
+                    },
+                    symbol.container.clone().unwrap_or_default(),
+                    if symbol.kind.is_type_like() {
+                        symbol
+                            .rel_path
+                            .rsplit_once('/')
+                            .map(|(dir, _)| dir)
+                            .unwrap_or(&symbol.rel_path)
+                            .to_owned()
+                    } else {
+                        symbol
+                            .rel_path
+                            .rsplit('/')
+                            .next()
+                            .unwrap_or(&symbol.rel_path)
+                            .to_owned()
+                    },
+                    String::new(),
+                ),
+                SearchEverywhereEntry::Text {
+                    path: _,
+                    rel_path,
+                    line,
+                    text,
+                    ..
+                } => (
+                    "text_match",
+                    text.trim_start().to_owned(),
+                    String::new(),
+                    format!(
+                        "{}:{}",
+                        rel_path.rsplit('/').next().unwrap_or(rel_path),
+                        line + 1
+                    ),
+                    String::new(),
+                ),
+            };
+            rows = rows.child(
+                div()
+                    .id(("search-everywhere-row", index))
+                    .h(px(24.))
+                    .px(px(8.))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .rounded(px(3.))
+                    .text_size(px(13.))
+                    .text_color(theme.text)
+                    .bg(if selected {
+                        theme.tree_selected
+                    } else {
+                        theme.window
+                    })
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme.tree_hover))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.search_everywhere_selected = index;
+                        this.activate_search_everywhere(cx);
+                    }))
+                    .child(
+                        div()
+                            .w(px(16.))
+                            .h(px(16.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(crate::ui::icons::icon(icon_name, 16., theme.text)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .flex()
+                            .items_baseline()
+                            .gap(px(6.))
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .max_w(px(340.))
+                                    .truncate()
+                                    .text_color(theme.text)
+                                    .child(main),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .truncate()
+                                    .text_color(theme.muted)
+                                    .child(detail),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w(px(if shortcut.is_empty() { 336. } else { 278. }))
+                            .flex_none()
+                            .truncate()
+                            .text_align(gpui::TextAlign::Right)
+                            .text_size(px(12.))
+                            .text_color(theme.muted)
+                            .child(path),
+                    )
+                    .when(!shortcut.is_empty(), |row| {
+                        row.child(
+                            div()
+                                .w(px(58.))
+                                .flex_none()
+                                .text_align(gpui::TextAlign::Right)
+                                .text_size(px(12.))
+                                .text_color(theme.muted)
+                                .child(shortcut),
+                        )
+                    }),
+            );
+        }
+        if result_rows == 0 {
+            rows = rows.child(
+                div()
+                    .h(px(64.))
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(13.))
+                    .text_color(theme.faint)
+                    .child(status.clone()),
+            );
+        }
+        let preview = if preview_height > 0. {
+            div()
+                .h(px(preview_height))
+                .w_full()
+                .flex_none()
+                .border_t_1()
+                .border_color(theme.border)
+                .bg(theme.editor_background)
+                .p(px(12.))
+                .font_family("JetBrains Mono")
+                .text_size(px(12.))
+                .text_color(theme.text)
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .child(preview_text)
+                .into_any_element()
+        } else {
+            div().into_any_element()
+        };
+        let footer = if result_rows > 0 {
+            div()
+                .h(px(30.))
+                .w_full()
+                .flex_none()
+                .px(px(12.))
+                .flex()
+                .items_center()
+                .border_t_1()
+                .border_color(theme.border)
+                .bg(theme.panel_alt)
+                .text_size(px(12.))
+                .text_color(theme.muted)
+                .child(div().flex_1().truncate().child(status.clone()))
+                .into_any_element()
+        } else {
+            div().into_any_element()
+        };
+        let include_checked = self.search_everywhere_include_non_project;
+        let include = matches!(
+            self.search_everywhere_tab,
+            SearchEverywhereTab::All | SearchEverywhereTab::Actions
+        )
+        .then(|| {
+            div()
+                .id("search-everywhere-include")
+                .flex_none()
+                .h(px(26.))
+                .px(px(4.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .text_size(px(13.))
+                .text_color(theme.text)
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.search_everywhere_include_non_project =
+                        !this.search_everywhere_include_non_project;
+                    this.search_everywhere_search(cx);
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .size(px(14.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(2.))
+                        .border_1()
+                        .border_color(if include_checked {
+                            theme.accent
+                        } else {
+                            theme.faint
+                        })
+                        .bg(if include_checked {
+                            theme.accent
+                        } else {
+                            theme.window
+                        })
+                        .when(include_checked, |checkbox| {
+                            checkbox.child(crate::ui::icons::icon("check", 12., theme.window))
+                        }),
+                )
+                .child("Include non-project items")
+        });
+        let preview_pressed = self.search_everywhere_preview;
+        let tools = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .when_some(include, |tools, include| tools.child(include))
+            .child(
+                div()
+                    .id("search-everywhere-preview")
+                    .size(px(24.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(4.))
+                    .when(preview_pressed, |button| {
+                        button
+                            .bg(theme.window)
+                            .border_1()
+                            .border_color(theme.border)
+                    })
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.search_everywhere_preview = !this.search_everywhere_preview;
+                        cx.notify();
+                    }))
+                    .child(crate::ui::icons::icon("outline", 16., theme.text)),
+            )
+            .child(
+                div()
+                    .size(px(24.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(crate::ui::icons::icon("search", 16., theme.text)),
+            );
+
+        div()
+            .absolute()
+            .top(px(0.))
+            .left(px(0.))
+            .size_full()
+            .child(
+                div()
+                    .id("search-everywhere-backdrop")
+                    .absolute()
+                    .top(px(0.))
+                    .left(px(0.))
+                    .size_full()
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.search_everywhere = false;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                div()
+                    .id("search-everywhere-dialog")
+                    .absolute()
+                    .top(px(top))
+                    .left(px(left))
+                    .w(px(dialog_width))
+                    .h(px(dialog_height))
+                    .flex()
+                    .flex_col()
+                    .bg(theme.window)
+                    .border_1()
+                    .border_color(theme.border)
+                    .rounded(px(8.))
+                    .shadow_lg()
+                    .overflow_hidden()
+                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                    }))
+                    .child(
+                        div()
+                            .h(px(44.))
+                            .flex_none()
+                            .px(px(8.))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .bg(theme.panel_alt)
+                            .border_b_1()
+                            .border_color(theme.border)
+                            .child(tabs)
+                            .child(tools),
+                    )
+                    .child(
+                        div().flex_none().mx(px(12.)).child(
+                            div()
+                                .h(px(30.))
+                                .w_full()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .border_b_1()
+                                .border_color(theme.accent)
+                                .child(
+                                    div()
+                                        .h(px(22.))
+                                        .flex_none()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(1.))
+                                        .child(crate::ui::icons::icon("search", 16., theme.muted))
+                                        .child(crate::ui::icons::icon(
+                                            "chevron_down",
+                                            10.,
+                                            theme.faint,
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .child(self.search_everywhere_input.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .text_size(px(12.))
+                                        .text_color(theme.faint)
+                                        .child(self.search_everywhere_tab.hint()),
+                                ),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h(px(0.))
+                            .flex()
+                            .flex_col()
+                            .child(rows)
+                            .child(preview),
+                    )
+                    .child(footer),
+            )
+            .into_any_element()
+    }
+
+    fn render_tab_actions_menu(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        if !self.tab_actions_more {
+            return div().into_any_element();
+        }
+        let theme = self.theme;
+        let viewport = window.viewport_size();
+        let right_width = if self.layout.visible.right.is_some() {
+            self.layout.sizes.right as f32
+        } else {
+            0.
+        };
+        let left = (viewport.width.as_f32() - 40. - right_width - 214.).max(44.);
+        let item = |id: &'static str,
+                    label: &'static str,
+                    shortcut: &'static str,
+                    enabled: bool,
+                    action: fn(&mut Workbench, &mut Context<Workbench>)| {
+            div()
+                .id(id)
+                .h(px(28.))
+                .px(px(12.))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .text_size(px(13.))
+                .text_color(if enabled { theme.text } else { theme.faint })
+                .when(enabled, |row| {
+                    row.cursor_pointer()
+                        .hover(|style| style.bg(theme.tree_hover))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.tab_actions_more = false;
+                            action(this, cx);
+                            cx.notify();
+                        }))
+                })
+                .child(div().flex_1().child(label))
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(theme.faint)
+                        .child(shortcut),
+                )
+        };
+        let has_active = self.active.is_some();
+        let multiple_tabs = self.order.len() > 1;
+        div()
+            .absolute()
+            .top(px(0.))
+            .left(px(0.))
+            .size_full()
+            .child(
+                div()
+                    .id("tab-actions-backdrop")
+                    .absolute()
+                    .top(px(0.))
+                    .left(px(0.))
+                    .size_full()
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.tab_actions_more = false;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(84.))
+                    .left(px(left))
+                    .w(px(214.))
+                    .py(px(4.))
+                    .bg(theme.panel)
+                    .border_1()
+                    .border_color(theme.border)
+                    .rounded(px(6.))
+                    .shadow_lg()
+                    .flex()
+                    .flex_col()
+                    .child(item(
+                        "tab-actions-split",
+                        "Split Right",
+                        "⌘\\",
+                        has_active,
+                        |this, cx| this.toggle_split(cx),
+                    ))
+                    .child(item(
+                        "tab-actions-close",
+                        "Close",
+                        "⌘W",
+                        has_active,
+                        |this, cx| {
+                            if let Some(doc) = this.active {
+                                this.close_tab(doc, cx);
+                            }
+                        },
+                    ))
+                    .child(item(
+                        "tab-actions-close-others",
+                        "Close Other Tabs",
+                        "",
+                        has_active && multiple_tabs,
+                        |this, cx| this.close_other_tabs(cx),
+                    ))
+                    .child(item(
+                        "tab-actions-close-all",
+                        "Close All Tabs",
+                        "",
+                        has_active,
+                        |this, cx| this.close_all_tabs(cx),
+                    ))
+                    .child(div().h(px(1.)).mx(px(8.)).bg(theme.border))
+                    .child(item(
+                        "tab-actions-next",
+                        "Select Next Tab",
+                        "⌃→",
+                        multiple_tabs,
+                        |this, cx| this.activate_adjacent_tab(1, cx),
+                    ))
+                    .child(item(
+                        "tab-actions-previous",
+                        "Select Previous Tab",
+                        "⌃←",
+                        multiple_tabs,
+                        |this, cx| this.activate_adjacent_tab(-1, cx),
+                    )),
+            )
             .into_any_element()
     }
 
@@ -12141,8 +16296,9 @@ impl Workbench {
             .into_any_element()
     }
 
-    fn render_project(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_project(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
+        let metrics = Metrics::default();
         let nodes = self.tree.nodes();
         if nodes.is_empty() {
             let message = if let Some(error) = self.tree.error() {
@@ -12161,88 +16317,265 @@ impl Workbench {
                 .into_any_element();
         }
         let coverage = self.coverage_lookup.clone();
-        let row_count = nodes.len();
+        let row_count = nodes.len() + 1;
         let app = cx.entity();
-        let list = uniform_list("project-tree", row_count, move |range, _window, _cx| {
-            let nodes = nodes.clone();
-            let app = app.clone();
-            let coverage = coverage.clone();
-            range
-                .map(|index| {
-                    let node = nodes[index].clone();
-                    let name = node.name.clone();
-                    let depth = node.depth;
-                    let is_directory = node.is_directory;
-                    let expanded = node.expanded;
-                    let is_more = node.more;
-                    let coverage_badge =
-                        coverage
-                            .get(&node.path)
-                            .copied()
-                            .and_then(|(covered, total)| {
-                                let percent = crate::coverage::percent(covered, total)?;
-                                let color = if percent < 50.0 {
-                                    theme.error
-                                } else if percent < 80.0 {
-                                    theme.warning
-                                } else {
-                                    theme.accent
-                                };
-                                crate::coverage::short_percent(covered, total)
-                                    .map(|label| (label, color))
-                            });
-                    let color = if is_more {
-                        theme.accent
-                    } else if node.ignored {
-                        theme.faint
-                    } else if is_directory {
-                        theme.muted
-                    } else {
-                        theme.text
-                    };
-                    let click_app = app.clone();
-                    div()
-                        .id(("tree-row", index))
-                        .h(px(23.))
-                        .pl(px(6.0 + depth as f32 * 13.0))
-                        .pr_2()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .text_size(px(12.5))
-                        .text_color(color)
-                        .cursor_pointer()
-                        .hover(|style| style.bg(theme.panel_alt))
-                        .on_click(move |_: &ClickEvent, window, cx| {
-                            click_app.update(cx, |app, cx| {
-                                app.toggle_tree_row(index, Some(window), cx);
-                            });
-                        })
-                        .child(div().w(px(13.)).flex_none().text_color(theme.faint).child(
-                            if is_more {
-                                "＋".to_string()
-                            } else if is_directory {
-                                if expanded { "▾" } else { "▸" }.to_string()
-                            } else {
-                                "·".to_string()
-                            },
-                        ))
-                        .child(div().flex_1().min_w(px(0.)).truncate().child(name))
-                        .when_some(coverage_badge, |row, (label, color)| {
-                            row.child(
+        let module_dirs: std::collections::BTreeSet<PathBuf> = self
+            .build_model
+            .as_ref()
+            .and_then(|model| model.maven.as_ref())
+            .into_iter()
+            .flat_map(|maven| maven.projects.iter())
+            .filter(|project| !project.dir.is_empty())
+            .map(|project| self.root.join(&project.dir))
+            .collect();
+        let root = self.root.clone();
+        let root_name = self.project_name.clone();
+        let root_path = std::env::var("HOME")
+            .ok()
+            .and_then(|home| {
+                self.root
+                    .to_string_lossy()
+                    .strip_prefix(&home)
+                    .map(|rest| format!("~{rest}"))
+            })
+            .unwrap_or_else(|| self.root.display().to_string());
+        let root_expanded = self.tree.root_expanded();
+        let root_is_maven = self
+            .build_model
+            .as_ref()
+            .is_some_and(|model| model.maven.is_some());
+        let list =
+            uniform_list("project-tree", row_count, move |range, _window, _cx| {
+                let nodes = nodes.clone();
+                let app = app.clone();
+                let coverage = coverage.clone();
+                let module_dirs = module_dirs.clone();
+                let root = root.clone();
+                let root_name = root_name.clone();
+                let root_path = root_path.clone();
+                range
+                    .map(|index| {
+                        if index == 0 {
+                            let click_app = app.clone();
+                            let root_name = root_name.clone();
+                            let root_path = root_path.clone();
+                            return div()
+                                .id("project-tree-root")
+                                .h(px(24.))
+                                .pl(px(4.))
+                                .pr(px(8.))
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .overflow_hidden()
+                                .rounded(px(5.))
+                                .text_size(px(13.))
+                                .text_color(theme.text)
+                                .cursor_pointer()
+                                .on_click(move |_: &ClickEvent, window, cx| {
+                                    click_app.update(cx, |app, cx| {
+                                        app.toggle_tree_row(0, Some(window), cx);
+                                    });
+                                })
+                                .child(
+                                    div()
+                                        .size(px(16.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(crate::ui::icons::icon(
+                                            if root_expanded {
+                                                "chevron_down"
+                                            } else {
+                                                "chevron_right"
+                                            },
+                                            16.,
+                                            theme.faint,
+                                        )),
+                                )
+                                .child(div().size(px(16.)).flex_none().child(
+                                    crate::ui::icons::icon(
+                                        if root_is_maven { "maven" } else { "folder" },
+                                        16.,
+                                        if root_is_maven {
+                                            theme.accent
+                                        } else {
+                                            theme.text
+                                        },
+                                    ),
+                                ))
+                                .child(
+                                    div()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .child(root_name),
+                                )
+                                .child(
+                                    div()
+                                        .ml(px(4.))
+                                        .min_w(px(0.))
+                                        .truncate()
+                                        .text_color(theme.muted)
+                                        .child(root_path),
+                                )
+                                .into_any_element();
+                        }
+                        let node = nodes[index - 1].clone();
+                        let name = node.name.clone();
+                        let depth = node.depth;
+                        let is_directory = node.is_directory;
+                        let expanded = node.expanded;
+                        let is_more = node.more;
+                        let coverage_badge =
+                            coverage
+                                .get(&node.path)
+                                .copied()
+                                .and_then(|(covered, total)| {
+                                    let percent = crate::coverage::percent(covered, total)?;
+                                    let color = if percent < 50.0 {
+                                        theme.error
+                                    } else if percent < 80.0 {
+                                        theme.warning
+                                    } else {
+                                        theme.accent
+                                    };
+                                    crate::coverage::short_percent(covered, total)
+                                        .map(|label| (label, color))
+                                });
+                        let relative = node
+                            .path
+                            .strip_prefix(&root)
+                            .unwrap_or(&node.path)
+                            .to_string_lossy()
+                            .replace('\\', "/");
+                        let test_file = relative
+                            .split('/')
+                            .collect::<Vec<_>>()
+                            .windows(2)
+                            .any(|parts| parts == ["src", "test"])
+                            || relative.contains("/src/test/");
+                        let module = is_directory && module_dirs.contains(&node.path);
+                        let color = if is_more {
+                            theme.accent
+                        } else if node.ignored || node.excluded {
+                            theme.vcs_ignored
+                        } else {
+                            theme.text
+                        };
+                        let file_icon = if is_directory && node.excluded {
+                            "folder_excluded"
+                        } else if module && depth <= 1 {
+                            "maven_project"
+                        } else if module {
+                            "maven_module"
+                        } else if is_directory && !folder_presentation_icon(&relative).is_empty() {
+                            folder_presentation_icon(&relative)
+                        } else {
+                            file_icon_name(&name, is_directory)
+                        };
+                        let file_icon_color = theme.text;
+                        let click_app = app.clone();
+                        div()
+                            .id(("tree-row", index))
+                            .h(px(24.))
+                            .pl(px(4.0 + depth as f32 * 20.0))
+                            .pr(px(8.))
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .overflow_hidden()
+                            .rounded(px(5.))
+                            .text_size(px(13.))
+                            .text_color(color)
+                            .when(node.excluded, |row| row.bg(theme.vcs_ignored_tint))
+                            .when(!node.excluded && test_file, |row| {
+                                row.bg(theme.file_test_tint)
+                            })
+                            .cursor_pointer()
+                            .hover(|style| style.bg(theme.panel_alt))
+                            .on_click(move |_: &ClickEvent, window, cx| {
+                                click_app.update(cx, |app, cx| {
+                                    app.toggle_tree_row(index, Some(window), cx);
+                                });
+                            })
+                            .child(
                                 div()
+                                    .size(px(16.))
                                     .flex_none()
-                                    .text_size(px(8.5))
-                                    .text_color(color)
-                                    .child(label),
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .when(is_directory, |chevron| {
+                                        chevron.child(crate::ui::icons::icon(
+                                            if expanded {
+                                                "chevron_down"
+                                            } else {
+                                                "chevron_right"
+                                            },
+                                            16.,
+                                            theme.faint,
+                                        ))
+                                    }),
                             )
-                        })
-                })
-                .collect::<Vec<_>>()
-        })
-        .track_scroll(&self.tree_scroll)
-        .with_sizing_behavior(gpui::ListSizingBehavior::Infer);
-        div().size_full().child(list).into_any_element()
+                            .child(div().relative().size(px(16.)).child(crate::ui::icons::icon(
+                                file_icon,
+                                16.,
+                                file_icon_color,
+                            )))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .truncate()
+                                    .when(module, |label| {
+                                        label.font_weight(gpui::FontWeight::SEMIBOLD)
+                                    })
+                                    .child(name),
+                            )
+                            .when_some(coverage_badge, |row, (label, color)| {
+                                row.child(
+                                    div()
+                                        .flex_none()
+                                        .text_size(px(8.5))
+                                        .text_color(color)
+                                        .child(label),
+                                )
+                            })
+                            .into_any_element()
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .track_scroll(&self.tree_scroll)
+            .with_sizing_behavior(gpui::ListSizingBehavior::Auto)
+            .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::FitList)
+            .h_full();
+        let body_height =
+            f32::from(window.viewport_size().height) - metrics.titlebar - metrics.statusbar;
+        let bottom_extent =
+            if self.layout.visible.bottom.is_some() || self.layout.visible.bottom_split.is_some() {
+                self.layout.sizes.bottom as f32 + metrics.island_gap
+            } else {
+                0.
+            };
+        let list_height = (body_height - bottom_extent - metrics.header).max(0.);
+        let list = div()
+            .w_full()
+            .h(px(list_height))
+            .pl(px(metrics.tree_inset))
+            .pr(px(8.))
+            .child(list)
+            .custom_scrollbars(
+                Scrollbars::always_visible(ScrollAxes::Vertical)
+                    .tracked_scroll_handle(&self.tree_scroll)
+                    .style(ScrollbarStyle::Regular),
+                window,
+                cx,
+            );
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(list)
+            .into_any_element()
     }
 
     fn append_outline_rows(
@@ -19969,31 +24302,7 @@ impl Workbench {
             .child(output);
         let terminal_body = match &self.terminal {
             Some(terminal) => div().size_full().child(terminal.clone()).into_any_element(),
-            None => div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap_2()
-                .text_size(px(11.))
-                .text_color(theme.faint)
-                .child(self.terminal_status.clone())
-                .child(
-                    div()
-                        .id("start-terminal")
-                        .px_3()
-                        .py_1()
-                        .rounded_sm()
-                        .bg(theme.accent_muted)
-                        .text_color(theme.text)
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                            this.ensure_terminal(window, cx);
-                        }))
-                        .child("Start shell"),
-                )
-                .into_any_element(),
+            None => div().size_full().into_any_element(),
         };
         let mut build_lines: Vec<String> = self.build_output.lines().map(str::to_owned).collect();
         if build_lines.len() > 400 {
@@ -20565,7 +24874,11 @@ impl Workbench {
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
-        let toggle = self.tree.toggle(index);
+        let toggle = if index == 0 {
+            self.tree.toggle_root()
+        } else {
+            self.tree.toggle(index - 1)
+        };
         match toggle {
             Toggle::OpenFile(path) => self.open_path(path, cx),
             Toggle::LoadDirectory(path) => self.load_directory(path, cx),
@@ -20584,10 +24897,648 @@ impl Workbench {
     }
 }
 
+impl Workbench {
+    fn render_openidea_title_bar(
+        &self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let theme = self.theme;
+        let metrics = Metrics::default();
+        let (project_start, project_end) = project_colors(&self.project_name);
+        let initials = project_initials(&self.project_name);
+        let branch = self
+            .git_branch
+            .as_ref()
+            .and_then(|branch| branch.head.clone())
+            .unwrap_or_default();
+        let branch_ahead = self.git_branch.as_ref().map_or(0, |branch| branch.ahead);
+        let branch_behind = self.git_branch.as_ref().map_or(0, |branch| branch.behind);
+        let run_config = self
+            .run_configs
+            .get(self.selected_run)
+            .map(|config| config.name.clone())
+            .unwrap_or_else(|| "Run configuration".into());
+
+        let project_button = div()
+            .id("titlebar-project")
+            .h(px(30.))
+            .pl(px(8.))
+            .pr(px(4.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .rounded(px(metrics.radius_popup))
+            .cursor_pointer()
+            .hover(|style| style.bg(theme.stripe_hover))
+            .child(
+                div()
+                    .size(px(20.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(metrics.radius_small))
+                    .bg(gpui::linear_gradient(
+                        135.,
+                        gpui::linear_color_stop(project_start, 0.),
+                        gpui::linear_color_stop(project_end, 1.),
+                    ))
+                    .text_size(px(metrics.font_tiny_size))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(gpui::white())
+                    .child(initials),
+            )
+            .child(
+                div()
+                    .text_size(px(metrics.font_ui_size))
+                    .text_color(theme.text)
+                    .child(self.project_name.clone()),
+            )
+            .child(crate::ui::icons::icon("chevron_down", 12., theme.faint));
+
+        let mut titlebar = div()
+            .id("openidea-titlebar")
+            .h(px(metrics.titlebar))
+            .w_full()
+            .flex_none()
+            .flex()
+            .items_center()
+            .pl(px(82.))
+            .pr(px(4.))
+            .gap(px(4.))
+            .text_color(theme.text)
+            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                window.start_window_move();
+            })
+            .child(project_button);
+
+        if !branch.is_empty() {
+            titlebar = titlebar.child(
+                div()
+                    .id("titlebar-vcs")
+                    .h(px(30.))
+                    .px(px(8.))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .rounded(px(metrics.radius_popup))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme.stripe_hover))
+                    .child(crate::ui::icons::icon("branch", 16., theme.muted))
+                    .child(
+                        div()
+                            .text_size(px(metrics.font_ui_size))
+                            .text_color(theme.text)
+                            .child(branch),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(3.))
+                            .when(branch_behind > 0, |sync| {
+                                sync.child(crate::ui::icons::icon(
+                                    "vcs_incoming",
+                                    12.,
+                                    theme.accent,
+                                ))
+                            })
+                            .when(branch_ahead > 0, |sync| {
+                                sync.child(crate::ui::icons::icon(
+                                    "vcs_outgoing",
+                                    12.,
+                                    theme.success,
+                                ))
+                            }),
+                    )
+                    .child(crate::ui::icons::icon("chevron_down", 12., theme.faint)),
+            );
+        }
+
+        titlebar
+            .child(div().flex_1())
+            .child(
+                div()
+                    .id("titlebar-build")
+                    .size(px(30.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(metrics.radius_toolbar_button))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme.stripe_hover))
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.execute_command(Command::BuildProject, window, cx);
+                    }))
+                    .child(crate::ui::icons::icon("build", 16., theme.muted)),
+            )
+            .child(
+                div()
+                    .id("titlebar-run-config")
+                    .h(px(30.))
+                    .max_w(px(260.))
+                    .px(px(8.))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .cursor_pointer()
+                    .child(crate::ui::icons::icon("run_spring", 16., theme.success))
+                    .child(
+                        div()
+                            .text_size(px(metrics.font_ui_size))
+                            .text_color(theme.text)
+                            .child(run_config),
+                    )
+                    .child(crate::ui::icons::icon("chevron_down", 14., theme.faint)),
+            )
+            .child(
+                div()
+                    .id("titlebar-run")
+                    .size(px(30.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(metrics.radius_toolbar_button))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme.stripe_hover))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.start_selected_run(cx);
+                    }))
+                    .child(crate::ui::icons::icon("run", 20., theme.success)),
+            )
+            .child(
+                div()
+                    .id("titlebar-debug")
+                    .size(px(30.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(metrics.radius_toolbar_button))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme.stripe_hover))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.bottom_mode = BottomMode::Debug;
+                        if this.debug_attachables.is_empty() {
+                            this.refresh_debug(cx);
+                        }
+                        cx.notify();
+                    }))
+                    .child(crate::ui::icons::icon("debug", 20., theme.success)),
+            )
+            .child(
+                div()
+                    .id("titlebar-more")
+                    .size(px(30.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(metrics.radius_toolbar_button))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme.stripe_hover))
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.open_search_everywhere(window, cx);
+                    }))
+                    .child(crate::ui::icons::icon("more", 20., theme.muted)),
+            )
+            .child(
+                div()
+                    .id("titlebar-search")
+                    .ml(px(10.))
+                    .size(px(30.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(metrics.radius_toolbar_button))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme.stripe_hover))
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.toggle_quick_open(window, cx);
+                    }))
+                    .child(crate::ui::icons::icon("search", 20., theme.muted)),
+            )
+            .child(
+                div()
+                    .id("titlebar-settings")
+                    .size(px(30.))
+                    .ml(px(12.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(metrics.radius_toolbar_button))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme.stripe_hover))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.show_auxiliary_view(AuxiliaryView::Settings, cx);
+                    }))
+                    .child(crate::ui::icons::icon("settings", 20., theme.muted)),
+            )
+            .into_any_element()
+    }
+
+    fn render_openidea_stripe_button(
+        &self,
+        id: impl Into<gpui::ElementId>,
+        icon_name: &'static str,
+        active: bool,
+        badge: Option<String>,
+        action: StripeAction,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let theme = self.theme;
+        let metrics = Metrics::default();
+        div()
+            .id(id)
+            .relative()
+            .size(px(metrics.stripe_icon_button))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(metrics.radius_toolbar_button))
+            .cursor_pointer()
+            .bg(if active {
+                theme.stripe_selected
+            } else {
+                gpui::transparent_black()
+            })
+            .hover(|style| style.bg(theme.stripe_hover))
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                cx.stop_propagation();
+                match action.clone() {
+                    StripeAction::ToolWindow(id) => {
+                        this.toggle_tool_window(&id, window, cx);
+                    }
+                    StripeAction::More => {
+                        this.tool_window_more = true;
+                    }
+                    StripeAction::CommandPalette => {
+                        this.open_search_everywhere(window, cx);
+                    }
+                }
+                cx.notify();
+            }))
+            .child(crate::ui::icons::icon(
+                icon_name,
+                20.,
+                if active { theme.text } else { theme.muted },
+            ))
+            .when_some(badge, |button, badge| {
+                button.child(
+                    div()
+                        .absolute()
+                        .top(px(-1.))
+                        .right(px(0.))
+                        .min_w(px(13.))
+                        .h(px(13.))
+                        .px(px(3.))
+                        .rounded_full()
+                        .bg(theme.panel_alt)
+                        .text_size(px(9.))
+                        .text_color(theme.text)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(badge),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn render_openidea_maven(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let theme = self.theme;
+        let metrics = Metrics::default();
+        let maven = self
+            .build_model
+            .as_ref()
+            .and_then(|model| model.maven.as_ref());
+        let root_project = maven.and_then(|model| {
+            model
+                .projects
+                .iter()
+                .find(|project| project.dir.is_empty())
+                .or_else(|| model.projects.first())
+        });
+        let root_label = root_project
+            .map(|project| project.display_name.clone())
+            .unwrap_or_else(|| self.project_name.clone());
+        let row =
+            |depth: f32, chevron: &'static str, icon: &'static str, label: String, strong: bool| {
+                let icon_color = if icon.starts_with("maven") {
+                    theme.accent
+                } else {
+                    theme.muted
+                };
+                div()
+                    .h(px(metrics.row))
+                    .pl(px(4.0 + depth * 20.0))
+                    .pr(px(8.))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .text_size(px(metrics.font_ui_size))
+                    .text_color(theme.text)
+                    .when(strong, |row| row.font_weight(gpui::FontWeight::SEMIBOLD))
+                    .rounded(px(5.))
+                    .hover(|style| style.bg(theme.tree_hover))
+                    .child(
+                        div()
+                            .size(px(16.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(crate::ui::icons::icon(chevron, 16., theme.faint)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(crate::ui::icons::icon(icon, 16., icon_color))
+                            .child(label),
+                    )
+            };
+        let mut modules = div().flex().flex_col();
+        if let Some(root) = maven.and_then(|model| {
+            model
+                .projects
+                .iter()
+                .find(|project| project.dir.is_empty())
+                .or_else(|| model.projects.first())
+        }) {
+            for path in root.modules.iter().filter(|path| path.ends_with("pom.xml")) {
+                let project =
+                    maven.and_then(|model| model.projects.iter().find(|p| &p.pom == path));
+                let label = project
+                    .map(|project| project.display_name.clone())
+                    .or_else(|| {
+                        path.strip_suffix("/pom.xml")
+                            .and_then(|dir| dir.rsplit('/').next())
+                            .map(str::to_owned)
+                    })
+                    .unwrap_or_else(|| path.clone());
+                modules = modules.child(row(2., "chevron_right", "maven_module", label, false));
+            }
+        }
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .px(px(metrics.tree_inset))
+            .child(
+                div()
+                    .h(px(32.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .id("maven-refresh")
+                            .size(px(20.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(metrics.radius_small))
+                            .cursor_pointer()
+                            .hover(|style| style.bg(theme.stripe_hover))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.refresh_build(cx);
+                            }))
+                            .child(crate::ui::icons::icon("refresh", 16., theme.muted)),
+                    )
+                    .child(
+                        div()
+                            .id("maven-run")
+                            .size(px(20.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(metrics.radius_small))
+                            .cursor_pointer()
+                            .hover(|style| style.bg(theme.stripe_hover))
+                            .child(crate::ui::icons::icon(
+                                "run",
+                                16.,
+                                theme.success.opacity(0.55),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .id("maven-execute")
+                            .size(px(20.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(metrics.radius_small))
+                            .cursor_pointer()
+                            .hover(|style| style.bg(theme.stripe_hover))
+                            .child(crate::ui::icons::icon(
+                                "run_anything",
+                                16.,
+                                theme.muted.opacity(0.55),
+                            )),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .id("maven-actions")
+                            .size(px(20.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(metrics.radius_small))
+                            .cursor_pointer()
+                            .hover(|style| style.bg(theme.stripe_hover))
+                            .child(crate::ui::icons::icon("more", 16., theme.muted)),
+                    ),
+            )
+            .child(row(
+                0.,
+                "chevron_right",
+                "maven_profiles",
+                "Profiles".into(),
+                false,
+            ))
+            .child(row(1., "chevron_down", "maven_project", root_label, true))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(row(
+                        2.,
+                        "chevron_right",
+                        "folder",
+                        "Lifecycle".into(),
+                        false,
+                    ))
+                    .child(row(2., "chevron_right", "folder", "Plugins".into(), false))
+                    .child(row(
+                        2.,
+                        "chevron_right",
+                        "folder_library",
+                        "Dependencies".into(),
+                        false,
+                    ))
+                    .child(row(
+                        2.,
+                        "chevron_right",
+                        "folder",
+                        "Run Configurations".into(),
+                        false,
+                    )),
+            )
+            .child(modules)
+            .into_any_element()
+    }
+
+    fn render_openidea_bottom(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let theme = self.theme;
+        let metrics = Metrics::default();
+        let Some(id) = self
+            .layout
+            .visible
+            .bottom
+            .clone()
+            .or_else(|| self.layout.visible.bottom_split.clone())
+        else {
+            return div().size_full().into_any_element();
+        };
+        if id != "terminal" && matches!(id.as_str(), "run" | "build" | "debug") {
+            return self.render_bottom_panel(window, cx);
+        }
+        if id != "terminal" {
+            let title = self
+                .contributions
+                .tool_windows
+                .get(&id)
+                .map(|window| window.title.clone())
+                .unwrap_or_else(|| "Tool window".into());
+            let icon = self
+                .contributions
+                .tool_windows
+                .get(&id)
+                .map(|window| tool_window_icon_asset(&window.icon))
+                .unwrap_or("project");
+            let content = self.render_tool_window_content(&id, window, cx);
+            return div()
+                .size_full()
+                .bg(theme.panel)
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .h(px(metrics.header))
+                        .flex_none()
+                        .px(px(10.))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_size(px(metrics.font_ui_size))
+                        .text_color(theme.text)
+                        .child(crate::ui::icons::icon(icon, 16., theme.muted))
+                        .child(title),
+                )
+                .child(div().flex_1().min_h(px(0.)).child(content))
+                .into_any_element();
+        }
+        let body = match &self.terminal {
+            Some(terminal) => div()
+                .size_full()
+                .bg(theme.panel)
+                .child(terminal.clone())
+                .into_any_element(),
+            None => div().size_full().bg(theme.panel).into_any_element(),
+        };
+        div()
+            .size_full()
+            .bg(theme.panel)
+            .rounded(px(metrics.island_radius))
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .h(px(metrics.header))
+                    .flex_none()
+                    .pl(px(12.))
+                    .pr(px(metrics.space_1_5))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .text_size(px(metrics.font_ui_size))
+                    .text_color(theme.text)
+                    .child("Terminal")
+                    .child(
+                        div()
+                            .h(px(22.))
+                            .px(px(6.))
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .rounded(px(metrics.radius_control))
+                            .bg(theme.panel_alt)
+                            .text_size(px(metrics.font_small_size))
+                            .child("Local")
+                            .child(crate::ui::icons::icon("close", 10., theme.muted)),
+                    )
+                    .child(
+                        div()
+                            .id("openidea-terminal-new")
+                            .size(px(22.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(metrics.radius_control))
+                            .cursor_pointer()
+                            .hover(|style| style.bg(theme.stripe_hover))
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.ensure_terminal(window, cx);
+                            }))
+                            .child(crate::ui::icons::icon("plus", 14., theme.muted)),
+                    )
+                    .child(crate::ui::icons::icon("chevron_down", 12., theme.faint)),
+            )
+            .child(body)
+            .into_any_element()
+    }
+}
+
 impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
         let metrics = Metrics::default();
+        let (project_start, _) = project_colors(&self.project_name);
+        let show_left =
+            self.layout.visible.left.is_some() || self.layout.visible.left_split.is_some();
+        let show_right =
+            self.layout.visible.right.is_some() || self.layout.visible.right_split.is_some();
+        let show_bottom =
+            self.layout.visible.bottom.is_some() || self.layout.visible.bottom_split.is_some();
+        let left_width = if show_left {
+            self.layout.sizes.left as f32
+        } else {
+            0.
+        };
+        let right_width = if show_right {
+            self.layout.sizes.right as f32
+        } else {
+            0.
+        };
+        let bottom_height = if show_bottom {
+            self.layout.sizes.bottom as f32
+        } else {
+            0.
+        };
         let mut focus_primary = false;
         if let Some(doc) = self.active {
             focus_primary = !self.editors.contains_key(&(doc, false));
@@ -20616,6 +25567,9 @@ impl Render for Workbench {
         if let Some(command) = self.pending_command.take() {
             self.execute_command(command, window, cx);
         }
+        if let Some(action) = self.pending_openidea_action.take() {
+            self.dispatch_openidea_action(action, window, cx);
+        }
         let active_editor = self
             .active
             .and_then(|doc| self.editors.get(&(doc, false)).cloned());
@@ -20627,89 +25581,222 @@ impl Render for Workbench {
         let active_conflict = conflict_doc
             .and_then(|doc| self.documents.get(&doc))
             .and_then(|document| document.conflict.clone());
-        let project = self.render_project(cx).into_any_element();
-        let search = self.render_search_panel(cx);
-        let todo = self.render_todo(cx);
-        let dependencies = self.render_dependencies(cx);
-        let coverage = self.render_coverage(cx);
-        let bookmarks = self.render_bookmarks(cx);
-        let git = self.render_git_panel(cx);
-        let git_log = self.render_git_log(cx);
-        let services = self.render_services(cx);
-        let github = self.render_github(cx);
-        let heap = self.render_heap(cx);
-        let profiler = self.render_profiler(cx);
-        let logcat = self.render_logcat(cx);
-        let scratch = self.render_scratch(cx);
-        let recent = self.render_recent(cx);
-        let analysis = self.render_analysis(cx);
-        let outline = self.render_outline(window, cx);
-        let problems = self.render_problems(window, cx);
-        let settings = self.render_settings(cx);
-        let sidebar_body = match self.sidebar_mode {
-            SidebarMode::Project => project,
-            SidebarMode::Search => search,
-            SidebarMode::Todo => todo,
-            SidebarMode::Dependencies => dependencies,
-            SidebarMode::Coverage => coverage,
-            SidebarMode::Bookmarks => bookmarks,
-            SidebarMode::Git => git,
-            SidebarMode::GitLog => git_log,
-            SidebarMode::Services => services,
-            SidebarMode::GitHub => github,
-            SidebarMode::Heap => heap,
-            SidebarMode::Profiler => profiler,
-            SidebarMode::Logcat => logcat,
-            SidebarMode::Scratch => scratch,
-            SidebarMode::Recent => recent,
-            SidebarMode::Analysis => analysis,
-            SidebarMode::Outline => outline,
-            SidebarMode::Problems => problems,
-            SidebarMode::Settings => settings,
-            SidebarMode::Database => self.render_db(cx),
-            SidebarMode::Http => self.render_http(cx),
-            SidebarMode::Remote => self.render_remote(cx),
-            SidebarMode::Notebook => self.render_notebook(window, cx),
-            SidebarMode::Mcp => self.render_mcp(cx),
-            SidebarMode::Agents => self.render_agents(cx),
-            SidebarMode::Plugins => self.render_plugins(cx),
-            SidebarMode::Tools => self.render_tools(cx),
+        let windows: Vec<ToolWindowContribution> = self
+            .contributions
+            .tool_windows_in_order()
+            .into_iter()
+            .cloned()
+            .collect();
+        let left_visible = self.layout.visible.left.clone();
+        let left_split_visible = self.layout.visible.left_split.clone();
+        let right_visible = self.layout.visible.right.clone();
+        let right_split_visible = self.layout.visible.right_split.clone();
+        let bottom_visible = self.layout.visible.bottom.clone();
+        let left_primary_panel = left_visible
+            .as_deref()
+            .map(|id| self.render_tool_window_island(id, window, cx))
+            .unwrap_or_else(|| div().into_any_element());
+        let left_split_panel = left_split_visible
+            .as_deref()
+            .map(|id| self.render_tool_window_island(id, window, cx))
+            .unwrap_or_else(|| div().into_any_element());
+        let right_primary_panel = right_visible
+            .as_deref()
+            .map(|id| self.render_tool_window_island(id, window, cx))
+            .unwrap_or_else(|| div().into_any_element());
+        let right_split_panel = right_split_visible
+            .as_deref()
+            .map(|id| self.render_tool_window_island(id, window, cx))
+            .unwrap_or_else(|| div().into_any_element());
+        let left_has_split = left_visible.is_some() && left_split_visible.is_some();
+        let right_has_split = right_visible.is_some() && right_split_visible.is_some();
+        let left_ratio = self.layout.splits.left;
+        let right_ratio = self.layout.splits.right;
+        let left_column = {
+            let column = div()
+                .w(px(left_width))
+                .h_full()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .mr(px(if show_left { metrics.island_gap } else { 0. }));
+            if left_has_split {
+                column
+                    .child(
+                        div()
+                            .flex_grow(left_ratio)
+                            .min_h(px(0.))
+                            .child(left_primary_panel),
+                    )
+                    .child(div().h(px(metrics.island_gap)).flex_none())
+                    .child(
+                        div()
+                            .flex_grow(1. - left_ratio)
+                            .min_h(px(0.))
+                            .child(left_split_panel),
+                    )
+            } else if left_visible.is_some() {
+                column.child(div().flex_1().min_h(px(0.)).child(left_primary_panel))
+            } else if left_split_visible.is_some() {
+                column.child(div().flex_1().min_h(px(0.)).child(left_split_panel))
+            } else {
+                column
+            }
         };
-        let mut sidebar_buttons = Vec::new();
-        for (index, mode) in SIDEBAR_MODES.iter().copied().enumerate() {
-            let active = self.sidebar_mode == mode;
-            sidebar_buttons.push(
-                div()
-                    .id(("sidebar-tab", index))
-                    .size(px(metrics.stripe_icon_button))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(metrics.radius_toolbar_button))
-                    .cursor_pointer()
-                    .bg(if active {
-                        theme.stripe_selected
-                    } else {
-                        gpui::transparent_black()
-                    })
-                    .hover(|style| style.bg(theme.stripe_hover))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.select_sidebar(mode, cx);
-                    }))
-                    .child(crate::ui::icons::icon(
-                        mode.icon(),
-                        20.,
-                        if active { theme.text } else { theme.muted },
-                    ))
-                    .into_any_element(),
-            );
+        let right_column = {
+            let column = div()
+                .w(px(right_width))
+                .h_full()
+                .flex_none()
+                .ml(px(if show_right { metrics.island_gap } else { 0. }))
+                .flex()
+                .flex_col();
+            if right_has_split {
+                column
+                    .child(
+                        div()
+                            .flex_grow(right_ratio)
+                            .min_h(px(0.))
+                            .child(right_primary_panel),
+                    )
+                    .child(div().h(px(metrics.island_gap)).flex_none())
+                    .child(
+                        div()
+                            .flex_grow(1. - right_ratio)
+                            .min_h(px(0.))
+                            .child(right_split_panel),
+                    )
+            } else if right_visible.is_some() {
+                column.child(div().flex_1().min_h(px(0.)).child(right_primary_panel))
+            } else if right_split_visible.is_some() {
+                column.child(div().flex_1().min_h(px(0.)).child(right_split_panel))
+            } else {
+                column
+            }
+        };
+        let mut left_top = Vec::new();
+        let mut left_bottom = Vec::new();
+        let mut right_top = Vec::new();
+        let mut hidden_left = false;
+        for window in &windows {
+            let active = left_visible.as_deref() == Some(window.id.as_str())
+                || bottom_visible.as_deref() == Some(window.id.as_str());
+            let shown = self.layout.has_stripe_button(window) || active;
+            if !shown {
+                if window.anchor != ToolWindowAnchor::Right {
+                    hidden_left = true;
+                }
+                continue;
+            }
+            match (window.anchor, window.secondary) {
+                (ToolWindowAnchor::Left, _) => {
+                    left_top.push(self.render_openidea_stripe_button(
+                        window.id.clone(),
+                        tool_window_icon_asset(&window.icon),
+                        left_visible.as_deref() == Some(window.id.as_str()),
+                        self.tool_window_badge(&window.id),
+                        StripeAction::ToolWindow(window.id.clone()),
+                        cx,
+                    ));
+                }
+                (ToolWindowAnchor::Bottom, false) => {
+                    left_bottom.push(self.render_openidea_stripe_button(
+                        window.id.clone(),
+                        tool_window_icon_asset(&window.icon),
+                        bottom_visible.as_deref() == Some(window.id.as_str()),
+                        self.tool_window_badge(&window.id),
+                        StripeAction::ToolWindow(window.id.clone()),
+                        cx,
+                    ));
+                }
+                (ToolWindowAnchor::Right, _) => {
+                    right_top.push(self.render_openidea_stripe_button(
+                        window.id.clone(),
+                        tool_window_icon_asset(&window.icon),
+                        right_visible.as_deref() == Some(window.id.as_str()),
+                        self.tool_window_badge(&window.id),
+                        StripeAction::ToolWindow(window.id.clone()),
+                        cx,
+                    ));
+                }
+                _ => {}
+            }
         }
-        let tabs = self.render_tabs(cx).into_any_element();
-        let run_panel = self.render_bottom_panel(window, cx);
+        if hidden_left {
+            left_top.push(self.render_openidea_stripe_button(
+                "stripe-more",
+                "more_horizontal",
+                false,
+                None,
+                StripeAction::More,
+                cx,
+            ));
+        }
+        let left_stripe = div()
+            .id("tool-window-stripe-left")
+            .absolute()
+            .top(px(0.))
+            .left(px(0.))
+            .w(px(40.))
+            .h_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .pl(px(4.))
+            .pr(px(6.))
+            .pt(px(5.))
+            .pb(px(6.))
+            .gap(px(10.))
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(10.))
+                    .children(left_top),
+            )
+            .child(div().flex_1())
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(10.))
+                    .children(left_bottom),
+            );
+        let right_stripe = div()
+            .id("tool-window-stripe-right")
+            .absolute()
+            .top(px(0.))
+            .right(px(0.))
+            .w(px(40.))
+            .h_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .pl(px(6.))
+            .pr(px(4.))
+            .pt(px(5.))
+            .pb(px(6.))
+            .gap(px(10.))
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(10.))
+                    .children(right_top),
+            );
+        let tabs = self.render_tabs(window, cx).into_any_element();
+        let run_panel = self.render_openidea_bottom(window, cx);
         let quick_open = self.render_quick_open(cx);
         let save_as = self.render_save_as(cx);
         let rename = self.render_rename(cx);
         let command_palette = self.render_command_palette(cx);
+        let search_everywhere = self.render_search_everywhere(window, cx);
+        let tab_actions_menu = self.render_tab_actions_menu(window, cx);
         let symbol_search = self.render_symbol_search(cx);
         let references = self.render_references(cx);
         let setting_editor = self.render_setting_editor(cx);
@@ -20717,6 +25804,8 @@ impl Render for Workbench {
         let notebook_editor = self.render_notebook_editor(cx);
         let http_editor = self.render_http_editor(cx);
         let remote_editor = self.render_remote_editor(cx);
+        let tool_window_more = self.render_tool_window_more(window, cx);
+        let auxiliary_overlay = self.render_auxiliary_overlay(window, cx);
         div()
             .size_full()
             .relative()
@@ -20724,8 +25813,19 @@ impl Render for Workbench {
             .flex_col()
             .bg(theme.window)
             .text_color(theme.text)
+            .font_family(metrics.ui_font_family())
+            .on_action(
+                cx.listener(|this, action: &crate::OpenIdeMenuAction, window, cx| {
+                    this.dispatch_openidea_action_with_arg(
+                        action.id.clone(),
+                        action.arg.clone(),
+                        window,
+                        cx,
+                    );
+                }),
+            )
             .on_action(cx.listener(|this, _: &crate::SaveDocument, _, cx| {
-                if let Some(doc) = this.active {
+                for doc in this.order.clone() {
                     this.save_document(doc, cx);
                 }
             }))
@@ -20748,9 +25848,27 @@ impl Render for Workbench {
             }))
             .on_action(
                 cx.listener(|this, _: &crate::ToggleCommandPalette, window, cx| {
-                    this.toggle_command_palette(window, cx);
+                    this.open_search_everywhere_with_tab(SearchEverywhereTab::Actions, window, cx);
                 }),
             )
+            .on_action(
+                cx.listener(|this, _: &crate::SearchEverywhere, window, cx| {
+                    this.open_search_everywhere(window, cx);
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::SearchEverywhereNextTab, window, cx| {
+                    this.cycle_search_everywhere_tab(1, window, cx);
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::SearchEverywherePrevTab, window, cx| {
+                    this.cycle_search_everywhere_tab(-1, window, cx);
+                }),
+            )
+            .on_action(cx.listener(|this, _: &crate::GoToClass, window, cx| {
+                this.execute_command(Command::GoToClass, window, cx);
+            }))
             .on_action(
                 cx.listener(|this, _: &crate::ToggleSymbolSearch, window, cx| {
                     this.toggle_symbol_search(window, cx);
@@ -20762,182 +25880,248 @@ impl Render for Workbench {
             .on_action(cx.listener(|this, _: &crate::ToggleBookmark, _, cx| {
                 this.toggle_bookmark(cx);
             }))
+            .on_action(
+                cx.listener(|this, _: &crate::ToggleProjectWindow, window, cx| {
+                    this.execute_command(Command::ShowProject, window, cx);
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::ToggleBookmarksWindow, window, cx| {
+                    this.execute_command(Command::ShowBookmarks, window, cx);
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::ToggleFindWindow, window, cx| {
+                    this.execute_command(Command::ShowSearch, window, cx);
+                }),
+            )
+            .on_action(cx.listener(|this, _: &crate::ToggleRunWindow, window, cx| {
+                this.execute_command(Command::ShowRun, window, cx);
+            }))
+            .on_action(
+                cx.listener(|this, _: &crate::ToggleDebugWindow, window, cx| {
+                    this.execute_command(Command::ShowDebug, window, cx);
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::ToggleProblemsWindow, window, cx| {
+                    this.execute_command(Command::ShowProblems, window, cx);
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::ToggleStructureWindow, window, cx| {
+                    this.execute_command(Command::ShowOutline, window, cx);
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::ToggleServicesWindow, window, cx| {
+                    this.execute_command(Command::ShowServices, window, cx);
+                }),
+            )
+            .on_action(cx.listener(|this, _: &crate::ToggleGitWindow, window, cx| {
+                this.execute_command(Command::ShowGit, window, cx);
+            }))
+            .on_action(
+                cx.listener(|this, _: &crate::ToggleTerminalWindow, window, cx| {
+                    this.execute_command(Command::ShowTerminal, window, cx);
+                }),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(0.))
+                    .left(px(0.))
+                    .w(px(600.))
+                    .h(px(300.))
+                    .child(gpui::canvas(
+                        |_, _, _| {},
+                        move |bounds, _, window, _| {
+                            const CELL: f32 = 10.;
+                            const CENTER_X: f32 = 100.;
+                            for row in 0..30 {
+                                for column in 0..60 {
+                                    let x = column as f32 * CELL;
+                                    let y = row as f32 * CELL;
+                                    let normalized = ((x + CELL / 2. - CENTER_X) / 600.).powi(2)
+                                        + ((y + CELL / 2.) / 300.).powi(2);
+                                    if normalized >= 1. {
+                                        continue;
+                                    }
+                                    let distance = normalized.sqrt();
+                                    let alpha = 0.22 * (1. - distance).powf(1.15);
+                                    window.paint_quad(gpui::fill(
+                                        gpui::Bounds::new(
+                                            gpui::point(
+                                                bounds.origin.x + px(x),
+                                                bounds.origin.y + px(y),
+                                            ),
+                                            gpui::size(px(CELL), px(CELL)),
+                                        ),
+                                        project_start.opacity(alpha),
+                                    ));
+                                }
+                            }
+                        },
+                    )),
+            )
+            .child(self.render_openidea_title_bar(window, cx))
             .child(
                 div()
                     .flex_1()
                     .min_h(px(0.))
+                    .w_full()
+                    .relative()
                     .flex()
-                    .pr(px(metrics.island_gap))
-                    .pt(px(metrics.island_gap))
-                    .child(
-                        div()
-                            .id("tool-window-stripe")
-                            .w(px(metrics.stripe_width(false)))
-                            .h_full()
-                            .flex_none()
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .pl(px(metrics.stripe_outer_padding))
-                            .pr(px(metrics.island_gap))
-                            .pt(px(metrics.stripe_button_gap() / 2.0))
-                            .pb(px(metrics.island_gap))
-                            .gap(px(metrics.stripe_button_gap()))
-                            .overflow_y_scroll()
-                            .children(sidebar_buttons),
-                    )
-                    .child(
-                        div()
-                            .w(px(metrics.project_panel_width))
-                            .h_full()
-                            .flex_none()
-                            .bg(theme.panel)
-                            .rounded(px(metrics.island_radius))
-                            .overflow_hidden()
-                            .flex()
-                            .flex_col()
-                            .mr(px(metrics.island_gap))
-                            .child(
-                                div()
-                                    .h(px(metrics.header))
-                                    .flex_none()
-                                    .pl(px(metrics.space_2))
-                                    .pr(px(metrics.space_1_5))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(metrics.space_1))
-                                    .child(crate::ui::icons::icon(
-                                        self.sidebar_mode.icon(),
-                                        16.,
-                                        theme.muted,
-                                    ))
-                                    .child(
-                                        div()
-                                            .text_size(px(metrics.font_ui_size))
-                                            .text_color(theme.text)
-                                            .child(self.sidebar_mode.title()),
-                                    ),
-                            )
-                            .child(div().flex_1().min_h(px(0.)).child(sidebar_body)),
-                    )
+                    .flex_col()
+                    .child(left_stripe)
                     .child(
                         div()
                             .flex_1()
-                            .min_w(px(0.))
+                            .min_h(px(0.))
+                            .w_full()
                             .flex()
-                            .flex_col()
-                            .rounded(px(10.))
-                            .overflow_hidden()
-                            .child(tabs)
-                            .when_some(active_conflict, |column, message| {
-                                column.child(
-                                    div()
-                                        .px_2()
-                                        .py_1()
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .bg(theme.panel_alt)
-                                        .border_b_1()
-                                        .border_color(theme.warning)
-                                        .text_size(px(9.5))
-                                        .text_color(theme.warning)
-                                        .child(div().flex_1().child(message))
-                                        .when_some(conflict_doc, |row, doc| {
-                                            row.child(
-                                                div()
-                                                    .id("conflict-reload")
-                                                    .px_2()
-                                                    .py(px(1.))
-                                                    .rounded_sm()
-                                                    .bg(theme.accent_muted)
-                                                    .text_color(theme.text)
-                                                    .cursor_pointer()
-                                                    .on_click(cx.listener(
-                                                        move |this, _: &ClickEvent, _, cx| {
-                                                            this.reload_document(doc, cx);
-                                                        },
-                                                    ))
-                                                    .child("Reload"),
-                                            )
-                                            .child(
-                                                div()
-                                                    .id("conflict-overwrite")
-                                                    .px_2()
-                                                    .py(px(1.))
-                                                    .rounded_sm()
-                                                    .bg(theme.panel)
-                                                    .text_color(theme.muted)
-                                                    .cursor_pointer()
-                                                    .on_click(cx.listener(
-                                                        move |this, _: &ClickEvent, _, cx| {
-                                                            this.overwrite_document(doc, cx);
-                                                        },
-                                                    ))
-                                                    .child("Overwrite"),
-                                            )
-                                        }),
-                                )
-                            })
+                            .pl(px(40.))
+                            .pr(px(40.))
+                            .child(left_column)
                             .child(
                                 div()
                                     .flex_1()
-                                    .min_h(px(0.))
+                                    .min_w(px(0.))
+                                    .h_full()
+                                    .bg(theme.panel)
                                     .flex()
-                                    .child(
-                                        div().flex_1().min_w(px(0.)).h_full().child(
-                                            match active_editor {
-                                                Some(editor) => editor.into_any_element(),
-                                                None => div()
-                                                    .size_full()
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .text_color(theme.faint)
-                                                    .child("Open a file from the project tree")
-                                                    .into_any_element(),
-                                            },
-                                        ),
-                                    )
-                                    .when_some(split_editor, |row, editor| {
-                                        row.child(
+                                    .flex_col()
+                                    .rounded(px(metrics.island_radius))
+                                    .overflow_hidden()
+                                    .child(tabs)
+                                    .when_some(active_conflict, |column, message| {
+                                        column.child(
                                             div()
-                                                .flex_1()
-                                                .min_w(px(0.))
-                                                .h_full()
-                                                .border_l_1()
-                                                .border_color(theme.border)
-                                                .child(editor),
+                                                .px_2()
+                                                .py_1()
+                                                .flex()
+                                                .items_center()
+                                                .gap_2()
+                                                .bg(theme.panel_alt)
+                                                .border_b_1()
+                                                .border_color(theme.warning)
+                                                .text_size(px(9.5))
+                                                .text_color(theme.warning)
+                                                .child(div().flex_1().child(message))
+                                                .when_some(conflict_doc, |row, doc| {
+                                                    row.child(
+                                                        div()
+                                                            .id("conflict-reload")
+                                                            .px_2()
+                                                            .py(px(1.))
+                                                            .rounded_sm()
+                                                            .bg(theme.accent_muted)
+                                                            .text_color(theme.text)
+                                                            .cursor_pointer()
+                                                            .on_click(cx.listener(
+                                                                move |this,
+                                                                      _: &ClickEvent,
+                                                                      _,
+                                                                      cx| {
+                                                                    this.reload_document(doc, cx);
+                                                                },
+                                                            ))
+                                                            .child("Reload"),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .id("conflict-overwrite")
+                                                            .px_2()
+                                                            .py(px(1.))
+                                                            .rounded_sm()
+                                                            .bg(theme.panel)
+                                                            .text_color(theme.muted)
+                                                            .cursor_pointer()
+                                                            .on_click(cx.listener(
+                                                                move |this,
+                                                                      _: &ClickEvent,
+                                                                      _,
+                                                                      cx| {
+                                                                    this.overwrite_document(
+                                                                        doc, cx,
+                                                                    );
+                                                                },
+                                                            ))
+                                                            .child("Overwrite"),
+                                                    )
+                                                }),
                                         )
-                                    }),
-                            ),
+                                    })
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_h(px(0.))
+                                            .flex()
+                                            .when(self.split_vertical, |group| group.flex_col())
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w(px(0.))
+                                                    .min_h(px(0.))
+                                                    .when(!self.split_vertical, |group| {
+                                                        group.h_full()
+                                                    })
+                                                    .child(match active_editor {
+                                                        Some(editor) => editor.into_any_element(),
+                                                        None => div()
+                                                            .size_full()
+                                                            .flex()
+                                                            .items_center()
+                                                            .justify_center()
+                                                            .text_color(theme.faint)
+                                                            .child(
+                                                                "Open a file from the project tree",
+                                                            )
+                                                            .into_any_element(),
+                                                    }),
+                                            )
+                                            .when_some(split_editor, |row, editor| {
+                                                row.child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w(px(0.))
+                                                        .min_h(px(0.))
+                                                        .when(self.split_vertical, |group| {
+                                                            group.border_t_1()
+                                                        })
+                                                        .when(!self.split_vertical, |group| {
+                                                            group.border_l_1()
+                                                        })
+                                                        .border_color(theme.border)
+                                                        .child(editor),
+                                                )
+                                            }),
+                                    )
+                                    .child(self.render_editor_breadcrumb(cx)),
+                            )
+                            .child(right_column),
+                    )
+                    .child(right_stripe)
+                    .child(
+                        div()
+                            .h(px(bottom_height))
+                            .flex_none()
+                            .mx(px(40.))
+                            .mt(px(if show_bottom { metrics.island_gap } else { 0. }))
+                            .rounded(px(metrics.island_radius))
+                            .overflow_hidden()
+                            .bg(theme.panel)
+                            .child(run_panel),
                     ),
             )
-            .child(run_panel)
-            .child(
-                div()
-                    .h(px(24.))
-                    .px_3()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .bg(theme.titlebar)
-                    .border_t_1()
-                    .border_color(theme.border)
-                    .text_size(px(11.))
-                    .text_color(theme.muted)
-                    .child(self.status.clone())
-                    .child(div().flex_1())
-                    .child(format!(
-                        "{} tabs · {} diagnostics",
-                        self.order.len(),
-                        self.diagnostics.values().sum::<usize>()
-                    )),
-            )
+            .child(self.render_openidea_status_bar(cx))
+            .child(auxiliary_overlay)
             .child(quick_open)
             .child(save_as)
             .child(rename)
             .child(command_palette)
+            .child(search_everywhere)
+            .child(tab_actions_menu)
             .child(symbol_search)
             .child(references)
             .child(setting_editor)
@@ -20945,6 +26129,7 @@ impl Render for Workbench {
             .child(notebook_editor)
             .child(http_editor)
             .child(remote_editor)
+            .child(tool_window_more)
     }
 }
 
@@ -20953,23 +26138,77 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sidebar_modes_have_unique_titles_and_imported_icons() {
-        let mut titles = BTreeSet::new();
-        let mut icons = BTreeSet::new();
-        for mode in SIDEBAR_MODES {
+    fn tool_window_content_comes_from_registered_openidea_ids() {
+        let contributions = rustidea_design::workbench::openidea_tool_windows();
+        for id in [
+            "project",
+            "structure",
+            "bookmarks",
+            "find",
+            "problems",
+            "commit",
+            "git",
+            "coverage",
+            "profiler",
+            "logcat",
+            "todo",
+            "services",
+            "pullRequests",
+            "database",
+            "remoteHost",
+            "agents",
+            "duplicates",
+            "maven",
+        ] {
             assert!(
-                titles.insert(mode.title()),
-                "duplicate title: {}",
-                mode.title()
+                contributions.tool_windows.contains(id),
+                "{id} is not a pinned OpenIDEA tool window"
             );
-            assert!(icons.insert(mode.icon()), "duplicate icon: {}", mode.icon());
             assert!(
-                crate::icons_generated::load(mode.icon()).is_some(),
-                "missing OpenIDEA icon for {}: {}",
-                mode.title(),
-                mode.icon()
+                content_for_tool_window(id).is_some(),
+                "missing native content adapter for {id}"
             );
         }
+        assert!(content_for_tool_window("settings").is_none());
+        assert!(content_for_tool_window("plugins").is_none());
+        assert!(content_for_tool_window("heap").is_none());
+    }
+
+    #[test]
+    fn every_pinned_stripe_icon_maps_to_an_imported_asset() {
+        let contributions = rustidea_design::workbench::openidea_tool_windows();
+        for window in contributions.tool_windows.values() {
+            let asset = tool_window_icon_asset(&window.icon);
+            assert!(
+                crate::icons_generated::load(asset).is_some(),
+                "missing icon for {}: {} → {}",
+                window.title,
+                window.icon,
+                asset
+            );
+        }
+    }
+
+    #[test]
+    fn tg_tenant_matches_openideas_project_colour_and_initials() {
+        assert_eq!(project_color_index("tg-tenant-fork"), 2);
+        assert_eq!(project_initials("tg-tenant-fork"), "TF");
+        assert_eq!(PROJECT_COLOR_SLOTS[1], (0xb0_8b_14, 0xbb_7f_19));
+    }
+
+    #[test]
+    fn java_editor_scenario_uses_openidea_island_sizes_and_windows() {
+        let mut layout = LayoutState::default();
+        visual_layout_state(&mut layout, "04-java-editor");
+        assert_eq!(layout.sizes.left, 440);
+        assert_eq!(layout.sizes.right, 222);
+        assert_eq!(layout.sizes.bottom, 280);
+        assert_eq!(layout.visible.left.as_deref(), Some("project"));
+        assert_eq!(layout.visible.right.as_deref(), Some("maven"));
+        assert_eq!(layout.visible.bottom.as_deref(), Some("terminal"));
+        assert_eq!(layout.stripe_buttons.get("bookmarks"), Some(&false));
+        assert_eq!(layout.stripe_buttons.get("build"), Some(&false));
+        assert_eq!(layout.stripe_buttons.get("debug"), Some(&false));
     }
 
     #[test]
@@ -21014,6 +26253,207 @@ mod tests {
         assert!(Command::ShowProblems.matches("problems"));
         assert!(Command::ShowProblems.matches("show pro"));
         assert!(!Command::ShowProblems.matches("market"));
+    }
+
+    #[test]
+    fn native_commands_use_openidea_action_ids_and_default_shortcuts() {
+        let contributions = rustidea_design::workbench::openidea_tool_windows();
+        assert_eq!(Command::Save.action_id(), Some("file.save"));
+        assert_eq!(Command::QuickOpen.action_id(), Some("navigate.gotoFile"));
+        assert_eq!(Command::GoToSymbol.action_id(), Some("navigate.gotoSymbol"));
+        assert_eq!(
+            Command::SearchEverywhere.action_id(),
+            Some("navigate.searchEverywhere")
+        );
+        assert_eq!(
+            Command::ShowProject.action_key().as_deref(),
+            Some("toolwindow.project")
+        );
+        assert_eq!(
+            Command::ShowSearch.action_key().as_deref(),
+            Some("toolwindow.find")
+        );
+        assert_eq!(
+            Command::ShowRun.action_key().as_deref(),
+            Some("toolwindow.run")
+        );
+        assert_eq!(Command::ShowGit.tool_window_id(), Some("commit"));
+        assert_eq!(Command::ShowGitLog.tool_window_id(), Some("git"));
+        assert_eq!(Command::ShowAnalysis.tool_window_id(), None);
+        for command in Command::ALL {
+            if let Some(id) = command.action_key() {
+                assert!(
+                    contributions.actions.contains(&id),
+                    "{} maps to unregistered action {id}",
+                    command.label()
+                );
+            }
+        }
+        assert_eq!(
+            contributions
+                .actions
+                .get("navigate.gotoFile")
+                .and_then(|action| action.keybinding.as_deref()),
+            Some("Meta+Shift+O")
+        );
+        assert_eq!(
+            contributions
+                .actions
+                .get("navigate.findAction")
+                .and_then(|action| action.keybinding.as_deref()),
+            Some("Meta+Shift+A")
+        );
+    }
+
+    #[test]
+    fn search_everywhere_mixes_classes_before_symbols_and_files() {
+        let class = SearchEverywhereEntry::Symbol(ide_index::SymbolMatch {
+            name: "RoleDir".into(),
+            kind: SymbolKind::Class,
+            container: None,
+            path: ide_core::IpcPath("/tmp/RoleDir.java".into()),
+            rel_path: "src/RoleDir.java".into(),
+            range: Default::default(),
+            score: 0,
+            indices: Default::default(),
+        });
+        let method = SearchEverywhereEntry::Symbol(ide_index::SymbolMatch {
+            name: "RoleDir".into(),
+            kind: SymbolKind::Method,
+            container: Some("RoleDir".into()),
+            path: ide_core::IpcPath("/tmp/RoleDir.java".into()),
+            rel_path: "src/RoleDir.java".into(),
+            range: Default::default(),
+            score: 0,
+            indices: Default::default(),
+        });
+        let file = SearchEverywhereEntry::File(ide_index::FileMatch {
+            path: ide_core::IpcPath("/tmp/RoleDir.java".into()),
+            rel_path: "src/RoleDir.java".into(),
+            score: 0,
+            indices: Default::default(),
+        });
+        let text = SearchEverywhereEntry::Text {
+            path: PathBuf::from("/tmp/RoleDir.java"),
+            rel_path: "src/RoleDir.java".into(),
+            line: 0,
+            column: 0,
+            text: "RoleDir".into(),
+        };
+        let entries = mix_search_everywhere(
+            vec![class],
+            vec![file],
+            vec![method],
+            Vec::new(),
+            vec![text],
+            "RoleDir",
+        );
+        assert!(
+            matches!(&entries[0], SearchEverywhereEntry::Symbol(symbol) if symbol.kind.is_type_like())
+        );
+        assert!(
+            matches!(&entries[1], SearchEverywhereEntry::Symbol(symbol) if !symbol.kind.is_type_like())
+        );
+        assert!(matches!(&entries[2], SearchEverywhereEntry::File(_)));
+        assert!(matches!(&entries[3], SearchEverywhereEntry::Text { .. }));
+    }
+
+    #[test]
+    fn search_everywhere_scope_commands_match_upstream_syntax() {
+        assert_eq!(
+            parse_search_everywhere_command("/fi"),
+            Some(ParsedSearchCommand::List(vec![(
+                SearchEverywhereTab::Files,
+                "/files".into(),
+                "Files".into()
+            )]))
+        );
+        assert_eq!(
+            parse_search_everywhere_command("/files RoleDirController"),
+            Some(ParsedSearchCommand::Run(
+                SearchEverywhereTab::Files,
+                "RoleDirController".into()
+            ))
+        );
+        assert!(matches!(
+            parse_search_everywhere_command("/"),
+            Some(ParsedSearchCommand::List(commands)) if commands.len() == 5
+        ));
+        assert_eq!(parse_search_everywhere_command("/Users/me/project"), None);
+        assert_eq!(parse_search_everywhere_command("RoleDir"), None);
+    }
+
+    #[test]
+    fn shortcut_labels_use_macos_symbols_in_openidea_order() {
+        assert_eq!(shortcut_label("Meta+Shift+O"), "⇧⌘O");
+        assert_eq!(shortcut_label("Meta+Alt+F7"), "⌥⌘F7");
+        assert_eq!(shortcut_label("Shift Shift"), "⇧⇧");
+    }
+
+    #[test]
+    fn file_icons_follow_openidea_names_and_extensions() {
+        assert_eq!(file_icon_name("pom.xml", false), "file_maven");
+        assert_eq!(file_icon_name("Dockerfile.dev", false), "file_docker");
+        assert_eq!(file_icon_name(".gitignore", false), "file_ignored");
+        assert_eq!(file_icon_name("package.json", false), "file_npm");
+        assert_eq!(file_icon_name("build.gradle.kts", false), "file_gradle_kts");
+        assert_eq!(file_icon_name("Main.java", false), "file_java");
+        assert_eq!(file_icon_name("README", false), "file_readme");
+        assert_eq!(file_icon_name("README.md", false), "file_md");
+        assert_eq!(file_icon_name("notes.unknown", false), "file_unknown");
+        assert_eq!(file_icon_name("src", true), "folder");
+    }
+
+    #[test]
+    fn folder_icons_use_the_source_root_roles() {
+        assert_eq!(
+            folder_presentation_icon("tg-tenant-server/src/main/java"),
+            "folder_source"
+        );
+        assert_eq!(
+            folder_presentation_icon("tg-tenant-server/src/test/java"),
+            "folder_test"
+        );
+        assert_eq!(
+            folder_presentation_icon("tg-tenant-server/src/main/resources"),
+            "folder_resources"
+        );
+        assert_eq!(
+            folder_presentation_icon("tg-tenant-server/src/main/java/com/cscec3b"),
+            ""
+        );
+    }
+
+    #[test]
+    fn code_vision_author_uses_the_latest_change_and_distinct_authors() {
+        let blame = vec![
+            ide_vcs::BlameLine {
+                commit: "0".repeat(40),
+                author: "uncommitted".into(),
+                time_ms: 9_999_999_999_999.0,
+                summary: String::new(),
+            },
+            ide_vcs::BlameLine {
+                commit: "a".repeat(40),
+                author: "GuoJunzhi".into(),
+                time_ms: 1_704_067_200_000.0,
+                summary: String::new(),
+            },
+            ide_vcs::BlameLine {
+                commit: "b".repeat(40),
+                author: "wb刘国峰".into(),
+                time_ms: 1_766_000_000_000.0,
+                summary: String::new(),
+            },
+            ide_vcs::BlameLine {
+                commit: "c".repeat(40),
+                author: "wb刘国峰".into(),
+                time_ms: 1_766_500_000_000.0,
+                summary: String::new(),
+            },
+        ];
+        let (author, _) = code_vision_author(&blame, 1, 3);
+        assert_eq!(author.as_deref(), Some("wb刘国峰 +1"));
     }
 
     #[test]

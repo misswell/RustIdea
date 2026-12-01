@@ -1,8 +1,20 @@
 # RustIdea UI parity with OpenIDEA
 
-> Specification: OpenIDEA `fe3e647abb804cffbfff6bd8de42e01762d6de40` (0.1.54).
-> RustIdea baseline: `34f59cdfc5b3e6af9f28d0c9dce1c8eee9718386`.
+> Specification: OpenIDEA `cc5d9d95e4f97a033c97b4a4753047db3b3d1a73` (0.1.54).
+> RustIdea baseline: `583c6b5bfd13d070d20e3f7bc81caa8404de73f3`.
 > Zed: `2664a0aa1eae5dabf8f8273c03f88d53061ca7dc`.
+
+> 2026-12-01 checkpoint: the rows below that say "Gap"/"None yet" are the
+> historical audit that motivated the rewrite. The current renderer has the
+> native TitleBar, tool-window stripes and islands, tab strip, status bar,
+> generated OpenIDEA action/menu/keymap/tool-window catalogs, pinned icon and
+> font assets, Welcome screen and Code Vision. The shipped reference PNGs were
+> taken at `fe3e647`, so `validate-manifest.py` deliberately fails until every
+> scenario is recaptured from `cc5d9d95`. No component is VERIFIED yet; the
+> current headless comparison of `04-java-editor` reports SSIM 0.895 and is not
+> accepted as visual evidence. The known 5 px Code Vision row offset, absent
+> real-window captures and unhandled actions remain release-blocking parity
+> gaps.
 
 This document is the migration ledger. It records the OpenIDEA source file, the
 RustIdea implementation file, the original geometry and behaviour, the data
@@ -17,14 +29,13 @@ filled and the two real applications match at the same state.
 - **Parity**: same state as OpenIDEA, screenshot/test evidence recorded.
 - **Gap**: deliberately not implemented or blocked; the reason is written down.
 
-No component is marked **Parity** in this revision. The current workbench is
-still the experiment shell (`app.rs`, one growing `SidebarMode` enum, a
-permanent bottom pane and a 24 px status bar). It now has the measured left
-icon stripe and rounded Project island, but not the complete OpenIDEA Islands
-frame. The reference side is complete: 20 of 21 states have real OpenIDEA 0.1.54
-captures, the token table is generated from the pinned CSS, and the GPUI
-`theme.rs` adapter derives every colour from `Semantics` instead of a hand-tuned
-palette.
+No component is marked **Parity** in this revision. The current workbench is a
+registry-driven GPUI application, not the early `SidebarMode` shell. It now has
+the measured Islands frame, generated action/menu/keymap/tool-window catalogs,
+the pinned OpenIDEA icon set and the native editor font stack. It still lacks
+real-window evidence, complete action execution and several plugin tool-window
+renderers. The reference side is still stale: the shipped captures came from
+`fe3e647`, not the pinned 0.1.54 source.
 
 ## Renderer prerequisite
 
@@ -162,18 +173,48 @@ tokens only; it is not a runtime dependency.
 - SSIM ≥ 0.98 with only documented masks for system font antialiasing and
   native traffic lights. Large masks or a uniform background are not accepted.
 
+## Verified implementation at this checkpoint
+
+Upstream sources: OpenIDEA `cc5d9d95` (fonts in
+`node_modules/@fontsource/*`, icons in `src/ui/expui/**`, Code Vision in
+`src/editor/lsp/codeLens.ts` + `src/editor/lsp/authorLens.ts`, project tree in
+`src/features/project-tree/**`, terminal header in
+`src/workbench/toolwindows/ToolWindows.module.css`, Vim mode in
+`src/editor/core/**`).
+
+- `experiments/zed-poc/crates/workbench/src/app.rs`: native TitleBar, project
+  glow, stripes, Project/Maven/Terminal islands, tabs, status bar, project tree,
+  Code Vision block, Vim status, tab VCS colours, excluded-folder presentation.
+- `crates/rustidea-design/src/{semantic,tokens,workbench/*}.rs`: Registry and
+  LayoutState remain the only workbench state; the 04 scenario uses left 440,
+  right 222, bottom 252.
+- `tools/openidea-fonts` and `crates/workbench/assets/fonts/openidea`: Inter and
+  JetBrains Mono instances from OpenIDEA's pinned packages.
+- `tools/openidea-icons/import.py`, `assets/openidea`, `icons_generated.rs`:
+  69 source icons, multi-colour PNG paths for GPUI alpha masks, Code Vision
+  author glyph.
+- `third_party/zed/crates/vim/src/vim.rs`: public `editor_mode` seam so the
+  status bar reports the real Zed Vim mode (`NORMAL`), not a literal.
+
+Tests: `cargo test -p rustidea-zed-workbench` = 76 passed, 1 ignored headless
+capture; `cargo test -p rustidea-design` = 28 passed. Headless
+`04-java-editor` at 1600×900 = SSIM 0.857 (not a gate pass). Remaining visual
+gaps: editor rows after the Code Vision row are 6 logical px low because GPUI
+quantises custom block heights to whole 22 px editor rows; the reference project
+tree was captured from a stale expansion state (`logs`, `.thinkrail/context`);
+real window captures and traffic lights are blocked while the display is
+locked.
+
 ## Immediate next changes (in order)
 
-1. Install `rustidea_design::EditorTheme` into Zed's `theme_settings` instead
-   of Zed's default family. The GPUI adapter (`theme.rs`) already derives all
-   colours from `Semantics`; the editor scheme is the remaining seam.
-2. Add the renderer modules `workbench/{title_bar,status_bar,tool_windows,editor_area}.rs`,
-   `ui/{tabs,tree,button,input,menu,dialog,popup,tooltip,icons,file_presentation}.rs`.
-3. Make `app.rs` consume `Contributions`/`LayoutState`; build only visible
-   tool-window entities and drop the `SidebarMode` enum.
-4. Vendor the expui/OpenIDEA SVGs with their licenses and add the custom
-   `AssetSource`; remove every text abbreviation from the stripe.
-5. Capture the same scenarios in both apps (19 of 21 reference frames exist;
-   `19-save-conflict` is blocked on an unlocked display), then turn the visual
-   job into a required CI gate.
+1. Recapture every reference at `cc5d9d95` and every RustIdea scenario at the
+   same state/geometry; `validate-manifest.py` must pass before CI can.
+2. Replace the `SidebarMode` content adapter with contribution-id renderers;
+   keep `Contributions` + `LayoutState` as the only source of visibility.
+3. Solve the pixel-height Code Vision row in the Zed display map (or upstream a
+   supported sub-row height) to remove the 6 px editor drift.
+4. Complete Action Registry dispatch, menus, keymaps and Double Shift Search
+   Everywhere; the current command palette is only a 52-command subset.
+5. Port Welcome, full Run/Debug/Build bottom content and remaining tool-window
+   panels with real backend state, then execute real interaction tests.
 

@@ -12,9 +12,9 @@
     "logical_desktop_bounds": "1800x1169 (Finder desktop bounds)"
   },
   "openidea": {
-    "source_commit": "fe3e647abb804cffbfff6bd8de42e01762d6de40",
+    "source_commit": "cc5d9d95e4f97a033c97b4a4753047db3b3d1a73",
     "source_version": "0.1.54",
-    "installed_build": "OpenIDEA 0.1.54 (/Applications/OpenIDEA.app; signed ai.l0ng.openidea). The signed build does not embed its source SHA; rebuild from the pinned commit before treating it as the final baseline.",
+    "installed_build": "OpenIDEA source checkout built locally at cc5d9d95e4f97a033c97b4a4753047db3b3d1a73. The shipped reference files were taken earlier at fe3e647abb804cffbfff6bd8de42e01762d6de40 and must be recaptured from the pinned build.",
     "theme": "Islands Light (default)",
     "density": "regular",
     "font": "Inter Variable 13 / JetBrains Mono 13",
@@ -34,7 +34,7 @@
   "capture_method": "CGWindowListCopyWindowInfo for bounds; screencapture -l <windowID>; normalize_window.py crops the 2x shadow and resizes to logical pixels (LANCZOS). Helper scripts and input gotchas live in tests/visual/README.md. The GUI session locked twice mid-run (blank window captures); keep caffeinate -d -u active and re-read the window origin before every input batch.",
   "known_blockers": [
     "19-save-conflict remains pending: the file-changed-on-disk toast was observed once but could not be reproduced in this session (OpenIDEA reloaded or discarded the dirty buffer on external change and on Cmd+W). Needs a fresh session with the indexer idle and a verified dirty buffer; no placeholder is shipped.",
-    "The installed 0.1.54 app cannot be tied to a source SHA; the final baseline must be rebuilt from fe3e647 or the build metadata must be added.",
+    "The shipped reference files were captured at fe3e647, not the pinned cc5d9d9; recapture every scenario from the pinned build.",
     "No RustIdea native workbench screenshot at the same geometry/state exists yet."
   ]
 }
