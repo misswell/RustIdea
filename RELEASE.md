@@ -54,6 +54,12 @@ uses the API key.
 The app is Developer-ID signed and notarized, so Gatekeeper accepts it without
 the right-click override.
 
+## Verified release
+
+`v0.4.0-zed-preview.11` was produced by this workflow and downloaded again for
+verification: SHA-256 matched, `stapler validate` accepted the ticket and
+`spctl` reported `Notarized Developer ID`.
+
 ## Runner requirement
 
 The workflow needs an arm64 macOS runner labelled
