@@ -46,14 +46,8 @@ jobs:
         with:
           targets: aarch64-apple-darwin
 
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: ${{ runner.os }}-cargo-${{ hashFiles('experiments/zed-poc/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-
-
+      # The self-hosted runner keeps a warm Cargo registry; uploading a
+      # multi-gigabyte cache through the release window only delays publishing.
       - name: Resolve the artifact version
         run: echo "APP_VERSION=${RELEASE_TAG#v}" >> "${GITHUB_ENV}"
 
