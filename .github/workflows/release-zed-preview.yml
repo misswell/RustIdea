@@ -27,19 +27,20 @@ env:
 jobs:
   build-sign-notarize:
     name: Build, sign and notarize macOS arm64
-    runs-on: macos-14
-    timeout-minutes: 180
+    # GitHub-hosted macOS runners are unavailable for this account; use the
+    # already-provisioned arm64 visual runner.
+    runs-on: [self-hosted, macOS, rustidea-visual]
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.RELEASE_TAG }}
           fetch-depth: 0
 
-      - name: Free runner disk space
+      - name: Report runner disk space
         run: |
-          sudo rm -rf /Applications/Xcode_15*.app /Applications/Xcode_16*.app \
-            ~/Library/Developer/CoreSimulator/Caches 2>/dev/null || true
           df -h /
+          test "$(uname -m)" = arm64
 
       - uses: dtolnay/rust-toolchain@stable
         with:
