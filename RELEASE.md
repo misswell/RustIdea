@@ -26,10 +26,11 @@ Do not move or overwrite an existing tag. Every attempt gets a new tag.
 7. Submits the archive to Apple notarization, waits for `Accepted`, staples the
    ticket and verifies with `spctl`.
 8. Extracts the shipped zip and launches the `.app` through LaunchServices with
-   no project argument. The launch must select the Welcome window; a bundle
-   launch uses `/` as its working directory and must never open Home as a
-   project (that blocked the first window behind a home-wide project scan and
-   looked like a hang).
+   no project argument. The launch must create the Welcome window without
+   opening Home as a project (that blocked the first window behind a home-wide
+   project scan and looked like a hang). A locked session or a runner without
+   screen-recording permission skips the window-server assertion; the window
+   entity and process liveness are still required.
 9. Uploads one zip and its SHA-256, then publishes the GitHub Release.
 10. Deletes the temporary signing keychain.
 

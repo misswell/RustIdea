@@ -432,6 +432,10 @@ fn main() {
                         },
                     )
                     .expect("open OpenIDEA Welcome window");
+                // The release smoke test cannot always query the window server
+                // (screen-recording permission), so it gates on this line: the
+                // Welcome window entity exists before the event loop settles.
+                eprintln!("WORKBENCH_WELCOME_WINDOW_READY");
                 let welcome_handle = window;
                 window
                     .update(cx, |welcome, _, _| {

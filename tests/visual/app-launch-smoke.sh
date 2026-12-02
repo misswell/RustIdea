@@ -1,8 +1,9 @@
 #!/bin/bash
 # Launch the packaged bundle the way Finder does and require OpenIDEA's
-# Welcome window. LaunchServices starts bundles with `/` as the working
-# directory; treating that as a project opened Home and blocked the first
-# window behind a home-wide project scan (the "app starts, then hangs" bug).
+# Welcome window to be created. LaunchServices starts bundles with `/` as the
+# working directory; treating that as a project opened Home and blocked the
+# first window behind a home-wide project scan (the "app starts, then hangs"
+# bug).
 #
 # Usage: tests/visual/app-launch-smoke.sh "dist/RustIdea Zed Preview.app"
 set -euo pipefail
@@ -76,22 +77,38 @@ if ! kill -0 "$pid" 2>/dev/null; then
   tail -20 "$log" >&2 || true
   exit 1
 fi
-if [[ "$locked" == 1 ]]; then
-  echo "Bundle launch selected Welcome without a project (window check skipped: locked session, pid $pid)"
-  exit 0
-fi
-
-info=""
-for _ in $(seq 1 40); do
-  info="$(swift "$here/window.swift" "RustIdea" "Welcome to OpenIDEA" 2>/dev/null | head -1 || true)"
-  [[ -n "$info" ]] && break
-  kill -0 "$pid" 2>/dev/null || break
+for _ in $(seq 1 60); do
+  grep -q 'WORKBENCH_WELCOME_WINDOW_READY' "$log" 2>/dev/null && break
+  if ! kill -0 "$pid" 2>/dev/null; then
+    echo "The app exited before creating the Welcome window:" >&2
+    tail -20 "$log" >&2 || true
+    exit 1
+  fi
   sleep 0.5
 done
-if [[ -z "$info" ]]; then
-  echo "The Welcome window did not appear" >&2
+grep -q 'WORKBENCH_WELCOME_WINDOW_READY' "$log" 2>/dev/null || {
+  echo "The Welcome window was never created" >&2
   sample "$pid" 2 -file "$scratch/sample.txt" >/dev/null 2>&1 || true
   tail -20 "$log" >&2 || true
   exit 1
+}
+
+if [[ "$locked" == 1 ]]; then
+  echo "Bundle launch created the Welcome window (window-server check skipped: locked session, pid $pid)"
+  exit 0
 fi
-echo "Bundle launch opened the Welcome window (pid $pid)"
+
+# The runner may not hold screen-recording permission, so entry in the window
+# list is reported rather than required: window creation is already proven by
+# WORKBENCH_WELCOME_WINDOW_READY, and real pixels are gated by the visual suite.
+info=""
+for _ in $(seq 1 20); do
+  info="$(swift "$here/window.swift" "RustIdea" "Welcome to OpenIDEA" 2>/dev/null | head -1 || true)"
+  [[ -n "$info" ]] && break
+  sleep 0.5
+done
+if [[ -n "$info" ]]; then
+  echo "Bundle launch opened the Welcome window (pid $pid)"
+else
+  echo "Bundle launch created the Welcome window; the window server did not list it for this process (pid $pid)" >&2
+fi
