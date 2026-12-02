@@ -12,7 +12,23 @@ if [ ! -d "$ZED_DIR/.git" ]; then
     git -C "$ZED_DIR" remote add origin https://github.com/zed-industries/zed.git
 fi
 
-git -C "$ZED_DIR" fetch --depth 1 origin "$ZED_REV"
+# The self-hosted runner's link to GitHub has dropped a shallow fetch near the
+# end of the transfer (`curl 18 transfer closed`). A failed fetch leaves the
+# repository unchanged, so retry instead of failing the release.
+fetch_attempt=1
+fetch_attempts="${ZED_FETCH_ATTEMPTS:-4}"
+while :; do
+    if git -C "$ZED_DIR" fetch --depth 1 origin "$ZED_REV"; then
+        break
+    fi
+    if [ "$fetch_attempt" -ge "$fetch_attempts" ]; then
+        echo "Fetching Zed failed after $fetch_attempt attempts." >&2
+        exit 1
+    fi
+    echo "Fetching Zed failed (attempt $fetch_attempt); retrying in 20s." >&2
+    fetch_attempt=$((fetch_attempt + 1))
+    sleep 20
+done
 git -C "$ZED_DIR" checkout -q FETCH_HEAD
 ZED_PATCH="$(cd "$(dirname "$0")/.." && pwd)/experiments/zed-poc/patches/zed-rustidea.patch"
 if git -C "$ZED_DIR" apply --check "$ZED_PATCH" 2>/dev/null; then
