@@ -25,8 +25,13 @@ Do not move or overwrite an existing tag. Every attempt gets a new tag.
    `scripts/zed-preview.entitlements`.
 7. Submits the archive to Apple notarization, waits for `Accepted`, staples the
    ticket and verifies with `spctl`.
-8. Uploads one zip and its SHA-256, then publishes the GitHub Release.
-9. Deletes the temporary signing keychain.
+8. Extracts the shipped zip and launches the `.app` through LaunchServices with
+   no project argument. The launch must select the Welcome window; a bundle
+   launch uses `/` as its working directory and must never open Home as a
+   project (that blocked the first window behind a home-wide project scan and
+   looked like a hang).
+9. Uploads one zip and its SHA-256, then publishes the GitHub Release.
+10. Deletes the temporary signing keychain.
 
 ## Required repository secrets
 
@@ -48,7 +53,8 @@ uses the API key.
 1. Download the single `RustIdea-Zed-Preview-<version>-macos-arm64.zip` asset.
 2. Verify: `shasum -a 256 -c RustIdea-Zed-Preview-*.zip.sha256`.
 3. Unzip and drag `RustIdea Zed Preview.app` to `/Applications`.
-4. Open it, or launch with a project:
+4. Open it: the app starts on the Welcome window. Open a project there, or
+   launch directly with one:
    `open -a "RustIdea Zed Preview" --args /path/to/project`.
 
 The app is Developer-ID signed and notarized, so Gatekeeper accepts it without

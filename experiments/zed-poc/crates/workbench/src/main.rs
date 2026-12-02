@@ -129,24 +129,40 @@ fn application_menus() -> Vec<Menu> {
 
 fn main() {
     let current_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let root = std::env::args()
-        .nth(1)
+    let explicit_root = std::env::args()
+        .skip(1)
+        .find(|argument| !argument.starts_with('-'))
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("RUSTIDEA_ZED_PROJECT").map(PathBuf::from))
-        .unwrap_or_else(|| {
-            if current_dir == std::path::Path::new("/") {
-                std::env::var_os("HOME")
-                    .map(PathBuf::from)
-                    .unwrap_or(current_dir)
-            } else {
-                current_dir
-            }
-        });
+        .or_else(|| std::env::var_os("RUSTIDEA_ZED_PROJECT").map(PathBuf::from));
+    // LaunchServices opens .app bundles with `/` as the working directory.
+    // That is not a project request: opening (and indexing) Home here made the
+    // installed application appear to hang before its first window appeared.
+    // An explicit argument or RUSTIDEA_ZED_PROJECT always wins; otherwise a
+    // bundle launch shows OpenIDEA's Welcome window.
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let in_bundle = std::env::current_exe()
+        .map(|executable| {
+            executable
+                .to_string_lossy()
+                .contains(".app/Contents/MacOS/")
+        })
+        .unwrap_or(false);
+    let bundle_launch = explicit_root.is_none()
+        && (in_bundle
+            || current_dir == std::path::Path::new("/")
+            || home.as_deref() == Some(current_dir.as_path()));
+    let root = explicit_root.unwrap_or_else(|| current_dir.clone());
     let initial_files: Vec<PathBuf> = std::env::args().skip(2).map(PathBuf::from).collect();
     let host = NativeHost::start().unwrap_or_else(|error| {
         panic!("start OpenIDEA backend: {error:#}");
     });
-    let welcome_only = std::env::var_os("RUSTIDEA_ZED_WELCOME").is_some();
+    let welcome_only = bundle_launch || std::env::var_os("RUSTIDEA_ZED_WELCOME").is_some();
+    eprintln!(
+        "WORKBENCH_LAUNCH_MODE {} cwd={} root={}",
+        if welcome_only { "welcome" } else { "project" },
+        current_dir.display(),
+        root.display()
+    );
     let host_for_open = host.clone();
     let root_for_open = root.clone();
     let initial_files_for_open = initial_files.clone();

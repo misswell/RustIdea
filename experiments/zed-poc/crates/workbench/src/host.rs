@@ -459,7 +459,17 @@ impl NativeHost {
     }
 
     pub fn recent_projects(&self) -> Vec<ide_workspace::RecentProject> {
-        ide_workspace::RecentProjects::load(&self.host.config_dir).list_live()
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        // A bundle launch that treated `/` as a project used to record Home
+        // here; opening such a row would scan the whole home directory again.
+        ide_workspace::RecentProjects::load(&self.host.config_dir)
+            .list_live()
+            .into_iter()
+            .filter(|project| {
+                let path = project.path.0.as_path();
+                path != std::path::Path::new("/") && home.as_deref() != Some(path)
+            })
+            .collect()
     }
 
     pub async fn set_setting(

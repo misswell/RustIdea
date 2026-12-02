@@ -132,6 +132,12 @@ jobs:
           spctl --assess --type execute --verbose=4 "${APP}"
           codesign --verify --deep --strict --verbose=2 "${APP}"
 
+      - name: Launch the packaged app without a project
+        run: |
+          set -euo pipefail
+          APP="$(find "${RUNNER_TEMP}/stapled" -maxdepth 2 -name '*.app' -print -quit)"
+          tests/visual/app-launch-smoke.sh "${APP}"
+
       - name: Upload validated assets
         uses: actions/upload-artifact@v4
         with:
