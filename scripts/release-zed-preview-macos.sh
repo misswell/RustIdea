@@ -58,11 +58,29 @@ if printf '%s\n' "$linked_libraries" | grep -Eiq 'webkit|webview|javascriptcore|
 fi
 
 ditto -c -k --keepParent "$app_bundle" "$upload_archive"
-xcrun notarytool submit "$upload_archive" \
-  "${notary_args[@]}" \
-  --no-s3-acceleration --wait --timeout 1h --output-format json \
-  > "$dist_dir/notary-result-zed-preview.json"
-jq -e '.status == "Accepted"' "$dist_dir/notary-result-zed-preview.json" >/dev/null
+notary_result="$dist_dir/notary-result-zed-preview.json"
+notary_attempt=1
+notary_attempts="${NOTARY_SUBMIT_ATTEMPTS:-4}"
+# The self-hosted runner has already aborted a multi-minute S3 multipart
+# upload (`abortedUpload`) once. Re-submitting the same archive is safe and
+# creates a new submission, so retry instead of failing the whole release.
+while true; do
+  if xcrun notarytool submit "$upload_archive" \
+    "${notary_args[@]}" \
+    --no-s3-acceleration --wait --timeout 1h --output-format json \
+    > "$notary_result"; then
+    break
+  fi
+  if [[ "$notary_attempt" -ge "$notary_attempts" ]]; then
+    echo "Notarization upload failed after $notary_attempt attempts." >&2
+    cat "$notary_result" >&2 || true
+    exit 1
+  fi
+  echo "Notarization upload attempt $notary_attempt failed; retrying in 30s." >&2
+  notary_attempt=$((notary_attempt + 1))
+  sleep 30
+done
+jq -e '.status == "Accepted"' "$notary_result" >/dev/null
 
 xcrun stapler staple "$app_bundle"
 xcrun stapler validate "$app_bundle"
